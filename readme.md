@@ -1,5 +1,8 @@
 <p align="center">  <img src="https://microsoft.github.io/aug-models/embgam_gif.gif" width="18%"> 
-<img align="center" width=40% src="https://csinva.io/imodelsX/imodelsx_logo.svg?sanitize=True&kill_cache=1"> </img>	<img src="https://microsoft.github.io/aug-models/embgam_gif.gif" width="18%"></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://csinva.io/imodelsX/imodelsx_logo_dark.svg?v=2">
+  <img src="https://csinva.io/imodelsX/imodelsx_logo.svg?v=2" width="402" alt="imodelsX">
+</picture>	<img src="https://microsoft.github.io/aug-models/embgam_gif.gif" width="18%"></p>
 
 <p align="center">Scikit-learn friendly library to explain, predict, and steer text models/data.<br/>Also a bunch of utilities for getting started with text data.
 </p>
