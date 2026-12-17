@@ -233,7 +233,7 @@ single-token replacements for <code>{mask}</code> given <code>model</code>.</p><
 <dl>
 <dt id="imodelsx.iprompt.utils.PrefixLoss"><code class="flex name class">
 <span>class <span class="ident">PrefixLoss</span></span>
-<span>(</span><span>gamma: float, tokenizer: transformers.tokenization_utils.PreTrainedTokenizer)</span>
+<span>(</span><span>gamma: float, tokenizer: transformers.tokenization_python.PythonBackend)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -318,17 +318,17 @@ class PrefixLoss:
 <dl>
 <dt id="imodelsx.iprompt.utils.PrefixLoss.gamma"><code class="name">var <span class="ident">gamma</span> : float</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
-<dt id="imodelsx.iprompt.utils.PrefixLoss.tokenizer"><code class="name">var <span class="ident">tokenizer</span> : transformers.tokenization_utils.PreTrainedTokenizer</code></dt>
+<dt id="imodelsx.iprompt.utils.PrefixLoss.tokenizer"><code class="name">var <span class="ident">tokenizer</span> : transformers.tokenization_python.PythonBackend</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
 </dl>
 </dd>
 <dt id="imodelsx.iprompt.utils.PrefixModel"><code class="flex name class">
 <span>class <span class="ident">PrefixModel</span></span>
-<span>(</span><span>args: argparse.Namespace,<br>loss_func: <a title="imodelsx.iprompt.utils.PrefixLoss" href="#imodelsx.iprompt.utils.PrefixLoss">PrefixLoss</a>,<br>model: transformers.modeling_utils.PreTrainedModel,<br>tokenizer: transformers.tokenization_utils.PreTrainedTokenizer,<br>preprefix: str)</span>
+<span>(</span><span>args: argparse.Namespace,<br>loss_func: <a title="imodelsx.iprompt.utils.PrefixLoss" href="#imodelsx.iprompt.utils.PrefixLoss">PrefixLoss</a>,<br>model: transformers.modeling_utils.PreTrainedModel,<br>tokenizer: transformers.tokenization_python.PythonBackend,<br>preprefix: str)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -384,8 +384,11 @@ class PrefixLoss:
             return self.model.encoder.embed_tokens
         elif self._is_opt:
             return self.transformer.embed_tokens
-        else:
+        elif &#39;transformer&#39; in self.model._modules:
             return self.transformer.wte
+        else:
+            # other architectures (e.g. llama, qwen, mistral)
+            return self.model.get_input_embeddings()
     
     @property
     def vocab_size(self) -&gt; int:
@@ -608,19 +611,19 @@ evaluation mode.
 <dl>
 <dt id="imodelsx.iprompt.utils.PrefixModel.args"><code class="name">var <span class="ident">args</span> : argparse.Namespace</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
 <dt id="imodelsx.iprompt.utils.PrefixModel.loss_func"><code class="name">var <span class="ident">loss_func</span> : <a title="imodelsx.iprompt.utils.PrefixLoss" href="#imodelsx.iprompt.utils.PrefixLoss">PrefixLoss</a></code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
 <dt id="imodelsx.iprompt.utils.PrefixModel.model"><code class="name">var <span class="ident">model</span> : transformers.modeling_utils.PreTrainedModel</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
-<dt id="imodelsx.iprompt.utils.PrefixModel.tokenizer"><code class="name">var <span class="ident">tokenizer</span> : transformers.tokenization_utils.PreTrainedTokenizer</code></dt>
+<dt id="imodelsx.iprompt.utils.PrefixModel.tokenizer"><code class="name">var <span class="ident">tokenizer</span> : transformers.tokenization_python.PythonBackend</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
 </dl>
 <h3>Instance variables</h3>
@@ -652,8 +655,11 @@ def token_embedding(self) -&gt; nn.Embedding:
         return self.model.encoder.embed_tokens
     elif self._is_opt:
         return self.transformer.embed_tokens
+    elif &#39;transformer&#39; in self.model._modules:
+        return self.transformer.wte
     else:
-        return self.transformer.wte</code></pre>
+        # other architectures (e.g. llama, qwen, mistral)
+        return self.model.get_input_embeddings()</code></pre>
 </details>
 <div class="desc"></div>
 </dd>
@@ -773,8 +779,9 @@ def vocab_size(self) -&gt; int:
     return loss, n_correct</code></pre>
 </details>
 <div class="desc"><p>Computes loss using <code>self.loss_func</code>.</p>
-<h2 id="returns">Returns</h2>
-<p>loss (float torch.Tensor) &ndash; the loss
+<p>Returns
+-----=
+loss (float torch.Tensor) &ndash; the loss
 num_correct (int): number of examples where prediction was correct</p></div>
 </dd>
 <dt id="imodelsx.iprompt.utils.PrefixModel.compute_metrics"><code class="name flex">
@@ -931,7 +938,7 @@ registered hooks while the latter silently ignores them.</p>
 </dd>
 <dt id="imodelsx.iprompt.utils.PrefixPool"><code class="flex name class">
 <span>class <span class="ident">PrefixPool</span></span>
-<span>(</span><span>tokenizer: transformers.tokenization_utils.PreTrainedTokenizer,<br>criterion: str,<br>topk_strategy: str = 'different_start_token',<br>verbose: bool = False)</span>
+<span>(</span><span>tokenizer: transformers.tokenization_python.PythonBackend,<br>criterion: str,<br>topk_strategy: str = 'different_start_token',<br>verbose: bool = False)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -1102,15 +1109,15 @@ registered hooks while the latter silently ignores them.</p>
 <dl>
 <dt id="imodelsx.iprompt.utils.PrefixPool.criterion"><code class="name">var <span class="ident">criterion</span> : str</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
-<dt id="imodelsx.iprompt.utils.PrefixPool.tokenizer"><code class="name">var <span class="ident">tokenizer</span> : transformers.tokenization_utils.PreTrainedTokenizer</code></dt>
+<dt id="imodelsx.iprompt.utils.PrefixPool.tokenizer"><code class="name">var <span class="ident">tokenizer</span> : transformers.tokenization_python.PythonBackend</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
 <dt id="imodelsx.iprompt.utils.PrefixPool.verbose"><code class="name">var <span class="ident">verbose</span> : bool</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
 </dl>
 <h3>Instance variables</h3>
@@ -1160,7 +1167,7 @@ def prefixes(self) -&gt; List[Tuple[int]]:
 <div class="desc"></div>
 </dd>
 <dt id="imodelsx.iprompt.utils.PrefixPool.print"><code class="name flex">
-<span>def <span class="ident">print</span></span>(<span>self, topk: int, min_occurrences: int = 2) ‑> pandas.core.frame.DataFrame</span>
+<span>def <span class="ident">print</span></span>(<span>self, topk: int, min_occurrences: int = 2) ‑> pandas.DataFrame</span>
 </code></dt>
 <dd>
 <details class="source">

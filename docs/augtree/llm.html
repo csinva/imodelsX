@@ -70,7 +70,7 @@ el.replaceWith(d);
 <div class="desc"></div>
 </dd>
 <dt id="imodelsx.augtree.llm.expand_keyword"><code class="name flex">
-<span>def <span class="ident">expand_keyword</span></span>(<span>keyphrase_str: str = 'bad',<br>llm_prompt_context: str = '',<br>cache_dir: str = None,<br>seed: int = 0,<br>verbose: bool = False)</span>
+<span>def <span class="ident">expand_keyword</span></span>(<span>keyphrase_str: str = 'bad',<br>llm_prompt_context: str = '',<br>cache_dir: str = None,<br>seed: int = 0,<br>verbose: bool = False,<br>checkpoint: str = None)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -83,10 +83,13 @@ el.replaceWith(d);
     cache_dir: str=None,
     seed: int=0,
     verbose: bool=False,
+    checkpoint: str=None,
 ):
-    &#34;&#34;&#34;Refine a keyphrase by making a call to gpt-3
+    &#34;&#34;&#34;Refine a keyphrase by making an llm call (checkpoint defaults to CHECKPOINT)
     &#34;&#34;&#34;
     
+    checkpoint = checkpoint or CHECKPOINT
+
     # check cache
     if cache_dir is not None:
         if llm_prompt_context == &#39;&#39;:
@@ -106,25 +109,16 @@ el.replaceWith(d);
     prompt += f&#39;Keyphrase: &#34;{keyphrase_str}&#34;\n&#39;
     prompt += &#39;1.&#39;
 
-    import openai    
-    response = openai.Completion.create(
-        engine=&#34;text-davinci-003&#34;,
-        prompt=prompt,
-        max_tokens=1000,
-        temperature=0.1,
-        top_p=1,
-        frequency_penalty=0.25,  # maximum is 2
-        presence_penalty=0,
-        stop=[&#34;101&#34;]
-)
-    response_text = response[&#39;choices&#39;][0][&#39;text&#39;]
+    if (checkpoint, seed) not in _LLMS:
+        _LLMS[(checkpoint, seed)] = imodelsx.llm.get_llm(checkpoint, seed=seed, CACHE_DIR=None)
+    response_text = _LLMS[(checkpoint, seed)](prompt, max_new_tokens=1000, stop=[&#34;101&#34;])
     ks = convert_response_to_keywords(response_text)
     if cache_dir is not None:
         pkl.dump(response_text, open(cache_raw_file, &#39;wb&#39;))
         pkl.dump(ks, open(cache_file, &#39;wb&#39;))
     return ks</code></pre>
 </details>
-<div class="desc"><p>Refine a keyphrase by making a call to gpt-3</p></div>
+<div class="desc"><p>Refine a keyphrase by making an llm call (checkpoint defaults to CHECKPOINT)</p></div>
 </dd>
 </dl>
 </section>

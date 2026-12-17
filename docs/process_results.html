@@ -45,7 +45,7 @@ el.replaceWith(d);
 <h2 class="section-title" id="header-functions">Functions</h2>
 <dl>
 <dt id="imodelsx.process_results.average_over_seeds"><code class="name flex">
-<span>def <span class="ident">average_over_seeds</span></span>(<span>df: pandas.core.frame.DataFrame,<br>experiment_filename='01_train_model.py',<br>key_to_average_over='seed')</span>
+<span>def <span class="ident">average_over_seeds</span></span>(<span>df: pandas.DataFrame,<br>experiment_filename='01_train_model.py',<br>key_to_average_over='seed')</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -104,7 +104,7 @@ Full path + name of the experiments script, e.g. /home/user/tree-prompt/experime
 This is used to get the names of the arguments to aggregate over</p></div>
 </dd>
 <dt id="imodelsx.process_results.delete_runs_in_dataframe"><code class="name flex">
-<span>def <span class="ident">delete_runs_in_dataframe</span></span>(<span>df: pandas.core.frame.DataFrame,<br>actually_delete=False,<br>directory_key='save_dir_unique')</span>
+<span>def <span class="ident">delete_runs_in_dataframe</span></span>(<span>df: pandas.DataFrame, actually_delete=False, directory_key='save_dir_unique')</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -236,7 +236,7 @@ Full path + name of the experiments script, e.g. /home/user/tree-prompt/experime
 Full path + name of the experiments script, e.g. /home/user/tree-prompt/experiments/01_train_model.py</p></div>
 </dd>
 <dt id="imodelsx.process_results.get_results_df"><code class="name flex">
-<span>def <span class="ident">get_results_df</span></span>(<span>results_dir, use_cached=False, results_fname='results.pkl', save_pickle=False) ‑> pandas.core.frame.DataFrame</span>
+<span>def <span class="ident">get_results_df</span></span>(<span>results_dir, use_cached=False, results_fname='results.pkl', save_pickle=False) ‑> pandas.DataFrame</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -285,7 +285,7 @@ Full path + name of the experiments script, e.g. /home/user/tree-prompt/experime
 each experiments is a row in the dataframe</p></div>
 </dd>
 <dt id="imodelsx.process_results.remove_columns_with_static_values"><code class="name flex">
-<span>def <span class="ident">remove_columns_with_static_values</span></span>(<span>df: pandas.core.frame.DataFrame)</span>
+<span>def <span class="ident">remove_columns_with_static_values</span></span>(<span>df: pandas.DataFrame)</span>
 </code></dt>
 <dd>
 <details class="source">

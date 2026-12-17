@@ -7,7 +7,8 @@
 <title>imodelsx API documentation</title>
 <meta name="description" content="&lt;p align=&#34;center&#34;&gt;
 &lt;img src=&#34;https://microsoft.github.io/aug-models/embgam_gif.gif&#34; width=&#34;18%&#34;&gt;
-&lt;img align=&#34;center&#34; width=40% …">
+&lt;picture&gt;
+&lt;source media=&#34;(prefers-color-scheme: …">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/10up-sanitize.css/13.0.0/sanitize.min.css" integrity="sha512-y1dtMcuvtTMJc1yPgEqF0ZjQbhnc/bFhyvIyVNb9Zk5mIGtqVaAB1Ttl28su8AvFMOY0EwRbAe+HCLqj6W7/KA==" crossorigin>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/10up-sanitize.css/13.0.0/typography.min.css" integrity="sha512-Y1DYSb995BAfxobCkKepB1BqJJTPrOp3zPL74AWFugHHmmdcvO+C48WLrUOlhGMc0QG7AE3f7gmvvcrmX2fDoA==" crossorigin>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/default.min.css" crossorigin>
@@ -188,6 +189,29 @@ Dataset wrapper</td>
 </table>
 <h1 id="quickstart">Quickstart</h1>
 <p><strong>Installation</strong>: <code>pip install <a title="imodelsx" href="#imodelsx">imodelsx</a></code> (or, for more control, clone and install from source)</p>
+<details>
+<summary><b>Set up your LLM</b>: use local huggingface models or API models from OpenAI, Anthropic, Claude Code, or Codex</summary>
+Every method that takes a <code>checkpoint</code> / <code>llm\_checkpoint</code> calls LLMs through <code><a title="imodelsx.llm.get_llm" href="llm.html#imodelsx.llm.get_llm">get\_llm()</a></code>.
+Pick a provider by prefixing the checkpoint with `provider:` (or let it be inferred from the name):
+| Provider | Example checkpoint | Credentials | Install |
+|---|---|---|---|
+| <code>hf</code> (default) | <code>gpt2</code>, `Qwen/Qwen2.5-0.5B-Instruct`, a local path | <code>HF\_TOKEN</code> (only for gated models) | included |
+| `hf-api` | `hf-api:meta-llama/Llama-3.1-8B-Instruct` | <code>HF\_TOKEN</code> | included |
+| <code>openai</code> | `gpt-4o-mini`, `openai:gpt-5` | <code>OPENAI\_API\_KEY</code> (<code>OPENAI\_BASE\_URL</code> for compatible servers) | `pip install "imodelsx[openai]"` |
+| <code>azure</code> | `azure:gpt-4o` | <code>AZURE\_OPENAI\_ENDPOINT</code> + <code>AZURE\_OPENAI\_API\_KEY</code>, or Azure CLI login | `pip install "imodelsx[openai]"` |
+| <code>anthropic</code> | `claude-haiku-5-5`, `anthropic:claude-opus-5-5` | <code>ANTHROPIC\_API\_KEY</code> | `pip install "imodelsx[anthropic]"` |
+| `claude-code` | `claude-code:haiku`, `claude-code:sonnet` | your Claude Code login (no key needed) | [Claude Code](https://code.claude.com) CLI |
+| <code>codex</code> | `codex:gpt-5-codex`, `codex:default` | your Codex login (<code>codex login</code>) or <code>OPENAI\_API\_KEY</code> | `npm i -g @openai/codex` |
+Keys are read from the <code>api\_key</code> argument, then the environment variable, then a file at `~/.<ENV_VAR>` (e.g. `~/.OPENAI_API_KEY`).
+Without a prefix, `gpt-*`/`o*` names use <code>openai</code> and `claude-*` names use <code>anthropic</code> (falling back to <code>azure</code> / `claude-code` when no key is found); anything else loads a local huggingface model.
+<pre><code class="language-python">import imodelsx.llm
+llm = imodelsx.llm.get_llm('claude-code:haiku')  # or 'gpt-4o-mini', 'Qwen/Qwen2.5-0.5B-Instruct', ...
+llm('What is the capital of Spain?')  # outputs are cached in ~/.CACHE_LLM
+llm(['prompt 1', 'prompt 2'])  # API models run lists of prompts in parallel threads
+llm = imodelsx.llm.get_llm('gpt-4o-mini', api_key='sk-...')  # pass a key directly
+</code></pre>
+Methods that need next-token probabilities or embeddings (e.g. Tree-Prompt, Aug-Linear, linear finetuning) require a local <code>hf</code> model; methods that only generate text (e.g. SASC, QA-Emb, Aug-Tree keyword expansion) work with any provider.
+</details>
 <p><strong>Demos</strong>: see the <a href="https://github.com/csinva/imodelsX/tree/master/demo_notebooks">demo notebooks</a></p>
 <h1 id="natural-language-explanations">Natural-language explanations</h1>
 <h3 id="tree-prompt">Tree-prompt</h3>
@@ -325,6 +349,26 @@ print('Most negative ngrams')
 for k, v in sorted(m.coefs_dict_.items(), key=lambda item: item[1])[:8]:
     print('\t', k, round(v, 2))
 </code></pre>
+<h3 id="fast-aug-linear-at-scale-fine-tuning-on-n-gram-bags-and-an-n-gram-dictionary-at-test-time">Fast Aug-Linear at scale: fine-tuning on n-gram bags and an n-gram dictionary at test time</h3>
+<p>With <code>fast_inference=True</code>, Aug-Linear embeds each distinct training n-gram once (batched over all visible GPUs), fits the linear model, then compiles it into a hashed n-gram dictionary that scores raw text on CPU without the LLM (about 200 MiB of text per second per core, about 1.8 GiB/s on 12 cores). <code>finetune='ngram_bags'</code> first fine-tunes the LLM on the training labels as an Aug-Linear model (each document is a bag of its sampled n-grams), which usually gives the largest gain.</p>
+<pre><code class="language-python">from imodelsx import AugLinearClassifier
+
+m = AugLinearClassifier(
+    checkpoint='Qwen/Qwen3-Embedding-0.6B',
+    ngrams=2, all_ngrams=True,       # words and word pairs
+    fast_inference=True,             # n-gram dictionary + compiled scorer at test time (no LLM)
+    ngram_pooling='mean',            # average the n-gram embeddings of a document
+    embedding_pooling='last',        # Qwen3-Embedding pools the last token
+    embedding_prefix='',
+    finetune='ngram_bags',           # or 'documents', or None
+    finetune_kwargs=dict(lr=5e-5, batch_size=128, bag_size=64, min_steps=600, compile=True),
+)
+m.fit(X_train, y_train)              # y: labels, or a 0/1 matrix for multi-label
+m.predict(X_test)                    # also predict_proba, decision_function
+m.coefs_dict_                        # n-gram -&gt; coefficient
+m.fit_linear(linear_model=...)       # refit only the linear model (no LLM), e.g. another regularization
+</code></pre>
+<p>In the Luxical 2.0 classification suite (8 tasks), this recipe with Qwen3-Embedding-4B matches Luxical-Two on accuracy while scoring text 50x faster on one CPU core.</p>
 <h1 id="kan">KAN</h1>
 <pre><code class="language-python">import imodelsx
 from sklearn.datasets import make_classification, make_regression
@@ -362,9 +406,9 @@ print('validation acc', acc)
 <h3 id="llm-wrapper">LLM wrapper</h3>
 <p>Easy API for calling different language models with caching (much more lightweight than <a href="https://github.com/langchain-ai/langchain">langchain</a>).</p>
 <pre><code class="language-python">import imodelsx.llm
-# supports any huggingface checkpoint or openai checkpoint (including chat models)
+# supports huggingface, openai, anthropic, claude code, and codex checkpoints (see LLM providers in the quickstart)
 llm = imodelsx.llm.get_llm(
-    checkpoint=&quot;gpt2-xl&quot;,  # text-davinci-003, gpt-3.5-turbo, ...
+    checkpoint=&quot;gpt2-xl&quot;,  # gpt-4o-mini, claude-haiku-5-5, claude-code:haiku, codex:gpt-5-codex, ...
     CACHE_DIR=&quot;.cache&quot;,
 )
 out = llm(&quot;May the Force be&quot;)
@@ -431,7 +475,7 @@ dset, dataset_key_text = imodelsx.data.load_huggingface_dataset('ag_news')
 </dd>
 <dt><code class="name"><a title="imodelsx.llm" href="llm.html">imodelsx.llm</a></code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>Lightweight wrapper for calling LLMs from different providers, with caching …</p></div>
 </dd>
 <dt><code class="name"><a title="imodelsx.metrics" href="metrics.html">imodelsx.metrics</a></code></dt>
 <dd>
@@ -486,7 +530,10 @@ dset, dataset_key_text = imodelsx.data.load_huggingface_dataset('ag_news')
 <li><a href="#sasc">SASC</a></li>
 </ul>
 </li>
-<li><a href="#aug-imodels">Aug-imodels</a></li>
+<li><a href="#aug-imodels">Aug-imodels</a><ul>
+<li><a href="#fast-aug-linear-at-scale-fine-tuning-on-n-gram-bags-and-an-n-gram-dictionary-at-test-time">Fast Aug-Linear at scale: fine-tuning on n-gram bags and an n-gram dictionary at test time</a></li>
+</ul>
+</li>
 <li><a href="#kan">KAN</a></li>
 <li><a href="#general-utilities">General utilities</a><ul>
 <li><a href="#easy-baselines">Easy baselines</a></li>

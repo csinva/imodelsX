@@ -2,7 +2,6 @@ from typing import List
 import numpy as np
 from sklearn.metrics import accuracy_score
 from sklearn.linear_model import LogisticRegression, RidgeClassifier
-import imodels
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 import imodelsx.augtree.data
 import imodelsx.augtree.llm
@@ -82,6 +81,7 @@ class Stump():
         assert len(np.unique(y)) > 1, 'y should have more than 1 unique value'
         if not isinstance(self, RegressorMixin):
             assert len(np.unique(y)) <= 2, 'only binary classification is supported'
+        import imodels  # lazy: only needed here
         X, y, _ = imodels.util.arguments.check_fit_arguments(
             self, X, y, feature_names)
         self.feature_names = feature_names
@@ -136,6 +136,7 @@ class Stump():
         assert not (predict_strategy == 'text' and X_text is None)
 
         if predict_strategy == 'tabular':
+            import imodels  # lazy: only needed here
             X = imodels.util.arguments.check_fit_X(X)
             # predict whether input has any of the features in stump_keywords_idxs
             X_feats = X[:, self.stump_keywords_idxs]

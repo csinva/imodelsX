@@ -66,7 +66,7 @@ el.replaceWith(d);
 <dl>
 <dt id="imodelsx.linear_finetune.LinearFinetune"><code class="flex name class">
 <span>class <span class="ident">LinearFinetune</span></span>
-<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>verbose: int = 0,<br>device='cuda')</span>
+<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>verbose: int = 0,<br>device='cpu')</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -195,13 +195,11 @@ el.replaceWith(d);
 
     def _get_embs(self, X_text: ArrayLike):
         embs = []
-        if isinstance(X_text, list):
-            n = len(X_text)
-        else:
-            n = X_text.shape[0]
+        n = len(X_text)
         for i in tqdm(range(n)):
+            # one text at a time, so no padding is needed
             inputs = self.tokenizer(
-                [X_text[i]], padding=&#34;max_length&#34;, truncation=True, return_tensors=&#34;pt&#34;
+                [X_text[i]], truncation=True, return_tensors=&#34;pt&#34;
             )
             inputs = inputs.to(self.model.device)
             output = self.model(**inputs)
@@ -209,20 +207,20 @@ el.replaceWith(d);
             if len(emb.shape) == 3:  # includes seq_len
                 emb = emb.mean(axis=1)
             embs.append(emb)
-        return np.array(embs).squeeze()  # num_examples x embedding_size
+        return np.concatenate(embs, axis=0)  # num_examples x embedding_size
 
     def predict(self, X_text):
         &#34;&#34;&#34;For regression returns continuous output.
         For classification, returns discrete output.
         &#34;&#34;&#34;
-        check_is_fitted(self)
+        check_is_fitted(self, &#34;linear&#34;)
         embs = self._get_embs(X_text)
         if self.normalize_embs:
             embs = self.normalizer.transform(embs)
         return self.linear.predict(embs)
 
     def predict_proba(self, X_text):
-        check_is_fitted(self)
+        check_is_fitted(self, &#34;linear&#34;)
         embs = self._get_embs(X_text)
         if self.normalize_embs:
             embs = self.normalizer.transform(embs)
@@ -328,7 +326,7 @@ print('validation acc', acc)
 <h3>Methods</h3>
 <dl>
 <dt id="imodelsx.linear_finetune.LinearFinetune.fit"><code class="name flex">
-<span>def <span class="ident">fit</span></span>(<span>self,<br>X_text: numpy._typing._array_like._Buffer | numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]] | numpy._typing._nested_sequence._NestedSequence[numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]]] | bool | int | float | complex | str | bytes | numpy._typing._nested_sequence._NestedSequence[bool | int | float | complex | str | bytes],<br>y: numpy._typing._array_like._Buffer | numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]] | numpy._typing._nested_sequence._NestedSequence[numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]]] | bool | int | float | complex | str | bytes | numpy._typing._nested_sequence._NestedSequence[bool | int | float | complex | str | bytes])</span>
+<span>def <span class="ident">fit</span></span>(<span>self, X_text: ArrayLike, y: ArrayLike)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -411,7 +409,7 @@ print('validation acc', acc)
     &#34;&#34;&#34;For regression returns continuous output.
     For classification, returns discrete output.
     &#34;&#34;&#34;
-    check_is_fitted(self)
+    check_is_fitted(self, &#34;linear&#34;)
     embs = self._get_embs(X_text)
     if self.normalize_embs:
         embs = self.normalizer.transform(embs)
@@ -429,7 +427,7 @@ For classification, returns discrete output.</p></div>
 <span>Expand source code</span>
 </summary>
 <pre><code class="python">def predict_proba(self, X_text):
-    check_is_fitted(self)
+    check_is_fitted(self, &#34;linear&#34;)
     embs = self._get_embs(X_text)
     if self.normalize_embs:
         embs = self.normalizer.transform(embs)
@@ -493,40 +491,43 @@ For classification, returns discrete output.</p></div>
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>fit</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
-
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;fit&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;fit&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    X_text : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;X\_text&lt;/code&gt; parameter in &lt;code&gt;fit&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>fit</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>fit</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>X_text</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>X_text</code> parameter in <code>fit</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
 </dd>
 <dt id="imodelsx.linear_finetune.LinearFinetune.set_predict_proba_request"><code class="name flex">
 <span>def <span class="ident">set_predict_proba_request</span></span>(<span>self: <a title="imodelsx.linear_finetune.LinearFinetune" href="#imodelsx.linear_finetune.LinearFinetune">LinearFinetune</a>,<br>*,<br>X_text: bool | str | None = '$UNCHANGED$') ‑> <a title="imodelsx.linear_finetune.LinearFinetune" href="#imodelsx.linear_finetune.LinearFinetune">LinearFinetune</a></span>
@@ -584,40 +585,43 @@ For classification, returns discrete output.</p></div>
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>predict_proba</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
-
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;predict\_proba&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;predict\_proba&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    X_text : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;X\_text&lt;/code&gt; parameter in &lt;code&gt;predict\_proba&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>predict_proba</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>predict_proba</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>X_text</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>X_text</code> parameter in <code>predict_proba</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
 </dd>
 <dt id="imodelsx.linear_finetune.LinearFinetune.set_predict_request"><code class="name flex">
 <span>def <span class="ident">set_predict_request</span></span>(<span>self: <a title="imodelsx.linear_finetune.LinearFinetune" href="#imodelsx.linear_finetune.LinearFinetune">LinearFinetune</a>,<br>*,<br>X_text: bool | str | None = '$UNCHANGED$') ‑> <a title="imodelsx.linear_finetune.LinearFinetune" href="#imodelsx.linear_finetune.LinearFinetune">LinearFinetune</a></span>
@@ -675,46 +679,49 @@ For classification, returns discrete output.</p></div>
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>predict</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
-
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;predict&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;predict&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    X_text : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;X\_text&lt;/code&gt; parameter in &lt;code&gt;predict&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>predict</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>predict</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>X_text</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>X_text</code> parameter in <code>predict</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
 </dd>
 </dl>
 </dd>
 <dt id="imodelsx.linear_finetune.LinearFinetuneClassifier"><code class="flex name class">
 <span>class <span class="ident">LinearFinetuneClassifier</span></span>
-<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>verbose: int = 0,<br>device='cuda')</span>
+<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>verbose: int = 0,<br>device='cpu')</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -862,40 +869,43 @@ print('validation acc', acc)
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>score</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
-
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;score&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;score&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    sample_weight : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;sample\_weight&lt;/code&gt; parameter in &lt;code&gt;score&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>score</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>score</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>sample_weight</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>sample_weight</code> parameter in <code>score</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
 </dd>
 </dl>
 <h3>Inherited members</h3>
@@ -913,7 +923,7 @@ print('validation acc', acc)
 </dd>
 <dt id="imodelsx.linear_finetune.LinearFinetuneRegressor"><code class="flex name class">
 <span>class <span class="ident">LinearFinetuneRegressor</span></span>
-<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>verbose: int = 0,<br>device='cuda')</span>
+<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>verbose: int = 0,<br>device='cpu')</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -1061,40 +1071,43 @@ print('validation acc', acc)
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>score</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
-
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;score&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;score&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    sample_weight : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;sample\_weight&lt;/code&gt; parameter in &lt;code&gt;score&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>score</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>score</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>sample_weight</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>sample_weight</code> parameter in <code>score</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
 </dd>
 </dl>
 <h3>Inherited members</h3>
@@ -1163,7 +1176,7 @@ evaluation mode.
 <h3>Methods</h3>
 <dl>
 <dt id="imodelsx.linear_finetune.LinearModelPytorch.forward"><code class="name flex">
-<span>def <span class="ident">forward</span></span>(<span>self, x) ‑> Callable[..., Any]</span>
+<span>def <span class="ident">forward</span></span>(<span>self, x) ‑> Callable[..., typing.Any]</span>
 </code></dt>
 <dd>
 <details class="source">

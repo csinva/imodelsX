@@ -53,13 +53,16 @@ el.replaceWith(d);
 <span>Expand source code</span>
 </summary>
 <pre><code class="python">def clean_summary(summary: str):
-    summary = summary.strip().lower()
+    summary = summary.strip().lower().replace(&#34;*&#34;, &#34;&#34;)
 
     # keep removing unnecessary prefixes
     modified_str = True
     while modified_str:
         modified_str = False
         for k in [
+            # chat models often restate the end of the prompt
+            &#34;the common theme among these phrases is&#34;,
+            &#34;common theme among these phrases is&#34;,
             &#34;that&#34;,
             &#34;they&#34;,
             &#34;are&#34;,
@@ -87,8 +90,8 @@ el.replaceWith(d);
     if summary.endswith(&#34;.&#34;):
         summary = summary[:-1]
 
-    # remove quotation marks
-    summary = summary.replace(&#39;&#34;&#39;, &#34;&#34;)
+    # remove quotation marks and markdown emphasis
+    summary = summary.replace(&#39;&#34;&#39;, &#34;&#34;).replace(&#34;*&#34;, &#34;&#34;)
 
     # sometimes summary comes with a rationale, e.g.
     # Summary: [involve people and places.]

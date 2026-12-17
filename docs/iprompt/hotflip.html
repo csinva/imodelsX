@@ -48,7 +48,7 @@ el.replaceWith(d);
 <dl>
 <dt id="imodelsx.iprompt.hotflip.HotFlip"><code class="flex name class">
 <span>class <span class="ident">HotFlip</span></span>
-<span>(</span><span>args: argparse.Namespace,<br>loss_func: <a title="imodelsx.iprompt.utils.PrefixLoss" href="utils.html#imodelsx.iprompt.utils.PrefixLoss">PrefixLoss</a>,<br>model: transformers.modeling_utils.PreTrainedModel,<br>tokenizer: transformers.tokenization_utils.PreTrainedTokenizer,<br>preprefix: str = '')</span>
+<span>(</span><span>args: argparse.Namespace,<br>loss_func: <a title="imodelsx.iprompt.utils.PrefixLoss" href="utils.html#imodelsx.iprompt.utils.PrefixLoss">PrefixLoss</a>,<br>model: transformers.modeling_utils.PreTrainedModel,<br>tokenizer: transformers.tokenization_python.PythonBackend,<br>preprefix: str = '')</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -396,33 +396,17 @@ evaluation mode.
 </ul>
 <h3>Class variables</h3>
 <dl>
-<dt id="imodelsx.iprompt.hotflip.HotFlip.args"><code class="name">var <span class="ident">args</span> : argparse.Namespace</code></dt>
-<dd>
-<div class="desc"></div>
-</dd>
-<dt id="imodelsx.iprompt.hotflip.HotFlip.loss_func"><code class="name">var <span class="ident">loss_func</span> : <a title="imodelsx.iprompt.utils.PrefixLoss" href="utils.html#imodelsx.iprompt.utils.PrefixLoss">PrefixLoss</a></code></dt>
-<dd>
-<div class="desc"></div>
-</dd>
-<dt id="imodelsx.iprompt.hotflip.HotFlip.model"><code class="name">var <span class="ident">model</span> : transformers.modeling_utils.PreTrainedModel</code></dt>
-<dd>
-<div class="desc"></div>
-</dd>
 <dt id="imodelsx.iprompt.hotflip.HotFlip.prefix_embedding"><code class="name">var <span class="ident">prefix_embedding</span> : torch.nn.parameter.Parameter</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
 <dt id="imodelsx.iprompt.hotflip.HotFlip.prefix_ids"><code class="name">var <span class="ident">prefix_ids</span> : torch.Tensor</code></dt>
 <dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
 <dt id="imodelsx.iprompt.hotflip.HotFlip.preprefix"><code class="name">var <span class="ident">preprefix</span> : str</code></dt>
 <dd>
-<div class="desc"></div>
-</dd>
-<dt id="imodelsx.iprompt.hotflip.HotFlip.tokenizer"><code class="name">var <span class="ident">tokenizer</span> : transformers.tokenization_utils.PreTrainedTokenizer</code></dt>
-<dd>
-<div class="desc"></div>
+<div class="desc"><p>The type of the None singleton.</p></div>
 </dd>
 </dl>
 <h3>Instance variables</h3>
@@ -520,13 +504,15 @@ def trainable_params(self) -&gt; Iterable[nn.Parameter]:
 <div class="desc"><p>Gets token embeddings for tokens given by <code>input_ids</code> prefixed by <code>prefix_ids</code>.</p>
 <p>If not provided, <code>prefix_ids</code> is replaced with <code>self.prefix_ids</code>
 at every position.</p>
-<h2 id="args">Args</h2>
-<p>input_ids (int torch.Tensor) &ndash; IDs for batch of sentences
+<p>Args
+-----=
+input_ids (int torch.Tensor) &ndash; IDs for batch of sentences
 prefix_ids (Optional int torch.Tensor) &ndash; IDs for a single prefix
 to be prepended before each input ID. If not provided,
 will be overridden with prefix from <code>self.prefix_ids</code>.</p>
-<h2 id="returns">Returns</h2>
-<p>input_ids (int torch.Tensor) &ndash; IDs of all tokens, including prefix
+<p>Returns
+-----=
+input_ids (int torch.Tensor) &ndash; IDs of all tokens, including prefix
 outputs (float torch.Tensor): embedded tokens</p></div>
 </dd>
 <dt id="imodelsx.iprompt.hotflip.HotFlip.post_epoch"><code class="name flex">
@@ -688,11 +674,15 @@ outputs (float torch.Tensor): embedded tokens</p></div>
 <ul class="hlist">
 <li><code><b><a title="imodelsx.iprompt.utils.PrefixModel" href="utils.html#imodelsx.iprompt.utils.PrefixModel">PrefixModel</a></b></code>:
 <ul class="hlist">
+<li><code><a title="imodelsx.iprompt.utils.PrefixModel.args" href="utils.html#imodelsx.iprompt.utils.PrefixModel.args">args</a></code></li>
 <li><code><a title="imodelsx.iprompt.utils.PrefixModel.check_early_stop" href="utils.html#imodelsx.iprompt.utils.PrefixModel.check_early_stop">check_early_stop</a></code></li>
 <li><code><a title="imodelsx.iprompt.utils.PrefixModel.compute_loss_and_call_backward" href="utils.html#imodelsx.iprompt.utils.PrefixModel.compute_loss_and_call_backward">compute_loss_and_call_backward</a></code></li>
 <li><code><a title="imodelsx.iprompt.utils.PrefixModel.forward" href="utils.html#imodelsx.iprompt.utils.PrefixModel.forward">forward</a></code></li>
+<li><code><a title="imodelsx.iprompt.utils.PrefixModel.loss_func" href="utils.html#imodelsx.iprompt.utils.PrefixModel.loss_func">loss_func</a></code></li>
+<li><code><a title="imodelsx.iprompt.utils.PrefixModel.model" href="utils.html#imodelsx.iprompt.utils.PrefixModel.model">model</a></code></li>
 <li><code><a title="imodelsx.iprompt.utils.PrefixModel.prepare_batch" href="utils.html#imodelsx.iprompt.utils.PrefixModel.prepare_batch">prepare_batch</a></code></li>
 <li><code><a title="imodelsx.iprompt.utils.PrefixModel.serialize" href="utils.html#imodelsx.iprompt.utils.PrefixModel.serialize">serialize</a></code></li>
+<li><code><a title="imodelsx.iprompt.utils.PrefixModel.tokenizer" href="utils.html#imodelsx.iprompt.utils.PrefixModel.tokenizer">tokenizer</a></code></li>
 </ul>
 </li>
 </ul>
@@ -715,17 +705,13 @@ outputs (float torch.Tensor): embedded tokens</p></div>
 <li>
 <h4><code><a title="imodelsx.iprompt.hotflip.HotFlip" href="#imodelsx.iprompt.hotflip.HotFlip">HotFlip</a></code></h4>
 <ul class="">
-<li><code><a title="imodelsx.iprompt.hotflip.HotFlip.args" href="#imodelsx.iprompt.hotflip.HotFlip.args">args</a></code></li>
 <li><code><a title="imodelsx.iprompt.hotflip.HotFlip.embed_input_ids" href="#imodelsx.iprompt.hotflip.HotFlip.embed_input_ids">embed_input_ids</a></code></li>
-<li><code><a title="imodelsx.iprompt.hotflip.HotFlip.loss_func" href="#imodelsx.iprompt.hotflip.HotFlip.loss_func">loss_func</a></code></li>
-<li><code><a title="imodelsx.iprompt.hotflip.HotFlip.model" href="#imodelsx.iprompt.hotflip.HotFlip.model">model</a></code></li>
 <li><code><a title="imodelsx.iprompt.hotflip.HotFlip.post_epoch" href="#imodelsx.iprompt.hotflip.HotFlip.post_epoch">post_epoch</a></code></li>
 <li><code><a title="imodelsx.iprompt.hotflip.HotFlip.pre_epoch" href="#imodelsx.iprompt.hotflip.HotFlip.pre_epoch">pre_epoch</a></code></li>
 <li><code><a title="imodelsx.iprompt.hotflip.HotFlip.prefix_embedding" href="#imodelsx.iprompt.hotflip.HotFlip.prefix_embedding">prefix_embedding</a></code></li>
 <li><code><a title="imodelsx.iprompt.hotflip.HotFlip.prefix_embedding_token_ids" href="#imodelsx.iprompt.hotflip.HotFlip.prefix_embedding_token_ids">prefix_embedding_token_ids</a></code></li>
 <li><code><a title="imodelsx.iprompt.hotflip.HotFlip.prefix_ids" href="#imodelsx.iprompt.hotflip.HotFlip.prefix_ids">prefix_ids</a></code></li>
 <li><code><a title="imodelsx.iprompt.hotflip.HotFlip.preprefix" href="#imodelsx.iprompt.hotflip.HotFlip.preprefix">preprefix</a></code></li>
-<li><code><a title="imodelsx.iprompt.hotflip.HotFlip.tokenizer" href="#imodelsx.iprompt.hotflip.HotFlip.tokenizer">tokenizer</a></code></li>
 <li><code><a title="imodelsx.iprompt.hotflip.HotFlip.trainable_params" href="#imodelsx.iprompt.hotflip.HotFlip.trainable_params">trainable_params</a></code></li>
 </ul>
 </li>

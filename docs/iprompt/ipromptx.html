@@ -48,7 +48,7 @@ el.replaceWith(d);
 <dl>
 <dt id="imodelsx.iprompt.ipromptx.iPrompt"><code class="flex name class">
 <span>class <span class="ident">iPrompt</span></span>
-<span>(</span><span>loss_func: <a title="imodelsx.iprompt.utils.PrefixLoss" href="utils.html#imodelsx.iprompt.utils.PrefixLoss">PrefixLoss</a>,<br>model: transformers.modeling_utils.PreTrainedModel,<br>tokenizer: transformers.tokenization_utils.PreTrainedTokenizer,<br>preprefix_str: str = '',<br>prefix_before_input: bool = True,<br>pop_criterion: str = 'loss',<br>pop_topk_strategy: str = 'different_start_token',<br>pop_size: int = 8,<br>num_mutations: int = 4,<br>num_random_generations: int = 4,<br>generation_repetition_penalty: float = 2.0,<br>generation_temp: float = 1.0,<br>generation_top_p: float = 1.0,<br>do_final_reranking: bool = False,<br>early_stopping_steps: int = -1,<br>num_learned_tokens: int = 1,<br>max_length: int = 128,<br>verbose: int = 0,<br>llm_float16: bool = True,<br>generation_checkpoint: str = '',<br>n_shots: int = 1,<br>single_shot_loss: bool = True,<br>llm_candidate_regeneration_prompt_start: str = 'Data:',<br>llm_candidate_regeneration_prompt_end: str = 'Prompt:')</span>
+<span>(</span><span>loss_func: <a title="imodelsx.iprompt.utils.PrefixLoss" href="utils.html#imodelsx.iprompt.utils.PrefixLoss">PrefixLoss</a>,<br>model: transformers.modeling_utils.PreTrainedModel,<br>tokenizer: transformers.tokenization_python.PythonBackend,<br>preprefix_str: str = '',<br>prefix_before_input: bool = True,<br>pop_criterion: str = 'loss',<br>pop_topk_strategy: str = 'different_start_token',<br>pop_size: int = 8,<br>num_mutations: int = 4,<br>num_random_generations: int = 4,<br>generation_repetition_penalty: float = 2.0,<br>generation_temp: float = 1.0,<br>generation_top_p: float = 1.0,<br>do_final_reranking: bool = False,<br>early_stopping_steps: int = -1,<br>num_learned_tokens: int = 1,<br>max_length: int = 128,<br>verbose: int = 0,<br>llm_float16: bool = True,<br>generation_checkpoint: str = '',<br>n_shots: int = 1,<br>single_shot_loss: bool = True,<br>llm_candidate_regeneration_prompt_start: str = 'Data:',<br>llm_candidate_regeneration_prompt_end: str = 'Prompt:')</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -603,8 +603,9 @@ evaluation mode.
 </details>
 <div class="desc"><p>Returns the loss from the best example in the population</p>
 <p>Note: does not call loss.backward()</p>
-<h2 id="returns">Returns</h2>
-<p>loss (float torch.Tensor) &ndash; the loss
+<p>Returns
+-----=
+loss (float torch.Tensor) &ndash; the loss
 num_correct (int): number of examples where prediction was correct</p></div>
 </dd>
 <dt id="imodelsx.iprompt.ipromptx.iPrompt.post_epoch"><code class="name flex">
@@ -628,12 +629,19 @@ num_correct (int): number of examples where prediction was correct</p></div>
 <ul class="hlist">
 <li><code><b><a title="imodelsx.iprompt.autoprompt.AutoPrompt" href="autoprompt.html#imodelsx.iprompt.autoprompt.AutoPrompt">AutoPrompt</a></b></code>:
 <ul class="hlist">
+<li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.args" href="utils.html#imodelsx.iprompt.utils.PrefixModel.args">args</a></code></li>
 <li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.check_early_stop" href="utils.html#imodelsx.iprompt.utils.PrefixModel.check_early_stop">check_early_stop</a></code></li>
 <li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.embed_input_ids" href="hotflip.html#imodelsx.iprompt.hotflip.HotFlip.embed_input_ids">embed_input_ids</a></code></li>
 <li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.forward" href="utils.html#imodelsx.iprompt.utils.PrefixModel.forward">forward</a></code></li>
+<li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.loss_func" href="utils.html#imodelsx.iprompt.utils.PrefixModel.loss_func">loss_func</a></code></li>
+<li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.model" href="utils.html#imodelsx.iprompt.utils.PrefixModel.model">model</a></code></li>
+<li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.prefix_embedding" href="hotflip.html#imodelsx.iprompt.hotflip.HotFlip.prefix_embedding">prefix_embedding</a></code></li>
+<li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.prefix_ids" href="hotflip.html#imodelsx.iprompt.hotflip.HotFlip.prefix_ids">prefix_ids</a></code></li>
 <li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.prepare_batch" href="utils.html#imodelsx.iprompt.utils.PrefixModel.prepare_batch">prepare_batch</a></code></li>
+<li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.preprefix" href="hotflip.html#imodelsx.iprompt.hotflip.HotFlip.preprefix">preprefix</a></code></li>
 <li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.serialize" href="autoprompt.html#imodelsx.iprompt.autoprompt.AutoPrompt.serialize">serialize</a></code></li>
 <li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.test_prefixes" href="autoprompt.html#imodelsx.iprompt.autoprompt.AutoPrompt.test_prefixes">test_prefixes</a></code></li>
+<li><code><a title="imodelsx.iprompt.autoprompt.AutoPrompt.tokenizer" href="utils.html#imodelsx.iprompt.utils.PrefixModel.tokenizer">tokenizer</a></code></li>
 </ul>
 </li>
 </ul>

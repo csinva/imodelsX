@@ -24,6 +24,9 @@ import os.path
 from typing import List
 import warnings
 import pickle as pkl
+import inspect
+import time
+import sklearn.base
 from os.path import join
 import torch
 from sklearn.exceptions import ConvergenceWarning
@@ -51,6 +54,14 @@ class AugLinear(BaseEstimator):
         zeroshot_class_dict: Dict[int, str] = None,
         zeroshot_strategy: str = 'pos_class',
         prune_stopwords: bool = False,
+        fast_inference: bool = False,
+        ngram_pooling: str = "sum",
+        embedding_pooling: str = "mean",
+        embedding_dim: int = None,
+        finetune: str = None,
+        finetune_kwargs: dict = None,
+        linear_model=None,
+        devices=None,
     ):
         """AugLinear Class - use either AugLinearClassifier or AugLinearRegressor rather than initializing this class directly.
 
@@ -92,10 +103,40 @@ class AugLinear(BaseEstimator):
             'pos_class' or 'difference'
         prune_stopwords
             Whether to prune stopwords and ngrams with length < 3
+        fast_inference
+            If True, use the fast n-gram dictionary path (recommended for large datasets): n-grams are words
+            (\\w+ runs) and single punctuation characters, each distinct training n-gram is embedded once (batched,
+            no padding, over all `devices`), features are standardized, and after fitting the model is compiled into
+            a hashed n-gram dictionary (imodelsx.auglinear.fastdict.FastDict) that scores raw text on CPU without the
+            LM (about 200 MiB of text per second per core). n-grams unseen in training are dropped at test time.
+            Supports ngrams <= 2 and multi-label targets (y as a 0/1 matrix).
+        ngram_pooling
+            (fast_inference) 'sum' of the n-gram embeddings of a document (as in the paper) or 'mean'
+            (divided by the number of n-grams; usually better for long documents)
+        embedding_pooling
+            (fast_inference or finetune) how an n-gram's token states become its embedding: 'mean', 'last'
+            (last token, e.g. for Qwen3-Embedding) or 'cls'
+        embedding_dim
+            (fast_inference) keep only the first embedding_dim dimensions (Matryoshka embeddings)
+        finetune
+            None, 'documents' or 'ngram_bags': fine-tune the LM on the training labels before embedding the n-grams.
+            'documents' trains on whole documents; 'ngram_bags' trains on bags of n-grams sampled from each
+            document and averaged, i.e. the Aug-Linear model itself end to end (usually the better choice).
+            Only the training data passed to fit is used.
+        finetune_kwargs
+            Options for imodelsx.auglinear.fast.finetune_encoder, e.g. dict(lr=2e-5, epochs=1, batch_size=64,
+            bag_size=64, min_steps=600, optimizer='adamw8bit', grad_checkpointing=True)
+        linear_model
+            Estimator fit on the (standardized) document features; it must expose coef_ and intercept_ after fit,
+            and may take fit(X, y, eval_set=(X_val, y_val)). Default: LogisticRegressionCV (classification),
+            RidgeCV (regression), imodelsx.auglinear.linear.TorchLinear (multi-label). For classification the
+            targets it sees are class indices 0..n_classes-1 (multi-label: the 0/1 matrix).
+        devices
+            (fast_inference) torch devices for the LM, e.g. ['cuda:0', 'cuda:1']; default: all visible GPUs, else CPU
         """
         self.checkpoint = checkpoint
         self.ngrams = ngrams
-        if tokenizer_ngrams == None:
+        if tokenizer_ngrams == None and not fast_inference:
             from spacy.lang.en import English
             self.tokenizer_ngrams = English().tokenizer
         else:
@@ -113,6 +154,14 @@ class AugLinear(BaseEstimator):
         self.zeroshot_class_dict = zeroshot_class_dict
         self.zeroshot_strategy = zeroshot_strategy
         self.prune_stopwords = prune_stopwords
+        self.fast_inference = fast_inference
+        self.ngram_pooling = ngram_pooling
+        self.embedding_pooling = embedding_pooling
+        self.embedding_dim = embedding_dim
+        self.finetune = finetune
+        self.finetune_kwargs = finetune_kwargs
+        self.linear_model = linear_model
+        self.devices = devices
 
     def fit(
         self,
@@ -121,6 +170,7 @@ class AugLinear(BaseEstimator):
         verbose=True,
         cache_linear_coefs: bool = True,
         batch_size: int = 8,
+        eval_set=None,
     ):
         """Extract embeddings then fit linear model
 
@@ -132,7 +182,14 @@ class AugLinear(BaseEstimator):
             Whether to compute and cache linear coefs into self.coefs_dict_
         batch_size, optional
             if not None, batch size to pass while calculating embeddings
+        eval_set, optional
+            (fast_inference) (X_val, y_val), passed on (as features) to a linear_model whose fit takes eval_set,
+            e.g. for early stopping
         """
+        if self.fast_inference:
+            return self._fit_fast(X, y, eval_set=eval_set, verbose=verbose)
+        if self.finetune is not None:
+            raise ValueError("finetune requires fast_inference=True")
 
         # metadata
         if isinstance(self, ClassifierMixin):
@@ -354,6 +411,15 @@ class AugLinear(BaseEstimator):
         """
 
         check_is_fitted(self)
+        if self.fast_inference:
+            scores = self.decision_function(X)
+            if isinstance(self, RegressorMixin):
+                return scores
+            if self.multilabel_:
+                return (scores > 0).astype(int)
+            if scores.ndim == 1:
+                return self.classes_[(scores > 0).astype(int)]
+            return self.classes_[np.argmax(scores, axis=1)]
         preds = self._predict_cached(X, warn=warn) + self.linear.intercept_
         if isinstance(self, RegressorMixin):
             return preds
@@ -368,7 +434,13 @@ class AugLinear(BaseEstimator):
         if not isinstance(self, ClassifierMixin):
             raise Exception("predict_proba only available for Classifier")
         check_is_fitted(self)
-        preds = self._predict_cached(X, warn=warn) + self.linear.intercept_
+        if self.fast_inference:
+            scores = self.decision_function(X)
+            if self.multilabel_:
+                return 1 / (1 + np.exp(-scores))
+            preds = scores
+        else:
+            preds = self._predict_cached(X, warn=warn) + self.linear.intercept_
         if preds.ndim == 1:
             logits = np.column_stack((np.zeros(len(preds)), preds))
         else:  # multiclass classification
@@ -406,6 +478,162 @@ For better performance, call cache_linear_coefs on the test dataset \
 before calling predict."
             )
         return np.array(preds)
+
+    # ---- fast path (fast_inference=True) ------------------------------------------------------------------------
+    def _fit_fast(self, X, y, eval_set=None, verbose=True):
+        from imodelsx.auglinear import fast
+
+        if self.ngrams > 2:
+            raise ValueError("fast_inference supports ngrams <= 2")
+        if self.ngram_pooling not in ("sum", "mean"):
+            raise ValueError("ngram_pooling must be 'sum' or 'mean'")
+        if self.random_state is not None:
+            np.random.seed(self.random_state)
+            torch.manual_seed(self.random_state)
+        X = list(X)
+        self.kind_, y_enc = self._encode_y(y, fit=True)
+        timings = {}
+        t0 = time.time()
+        self.ngrams_list_, counts = fast.count_ngrams(
+            X, self.ngrams, self.all_ngrams or self.ngrams == 1, min_frequency=self.min_frequency)
+        timings["count_ngrams"] = time.time() - t0
+        if verbose:
+            print(f"{len(self.ngrams_list_):,} distinct n-grams in {len(X):,} training documents")
+        devices = self.devices or ([f"cuda:{i}" for i in range(torch.cuda.device_count())] or ["cpu"])
+        tok, enc = fast.load_encoder(self.checkpoint, devices[0])
+        t0 = time.time()
+        flat, off = fast.tokenize_strings(tok, self.ngrams_list_, self.embedding_prefix, self.embedding_suffix)
+        timings["tokenize"] = time.time() - t0
+        if self.finetune is not None:
+            if self.finetune not in ("documents", "ngram_bags"):
+                raise ValueError("finetune must be None, 'documents' or 'ngram_bags'")
+            if verbose:
+                print(f"fine-tuning {self.checkpoint} on {self.finetune}...")
+            t0 = time.time()
+            n_out = y_enc.shape[1] if y_enc.ndim == 2 else (len(self.classes_) if self.kind_ == "multiclass" else 1)
+            fast.finetune_encoder(
+                enc, tok, self.kind_, y_enc, texts=X, counts=counts, flat=flat, off=off, mode=self.finetune,
+                pooling=self.embedding_pooling, dim=self.embedding_dim, n_outputs=n_out,
+                prefix=self.embedding_prefix, suffix=self.embedding_suffix,
+                seed=self.random_state or 0, verbose=verbose, **(self.finetune_kwargs or {}))
+            enc.to(torch.bfloat16)
+            timings["finetune"] = time.time() - t0
+            self.finetune_info_ = fast.finetune_encoder.last_info
+        if verbose:
+            print("embedding n-grams...")
+        t0 = time.time()
+        self.ngram_embs_ = fast.embed_ngrams(enc, flat, off, self.embedding_pooling, self.embedding_dim,
+                                             devices=[torch.device(d) for d in devices], verbose=verbose)
+        timings["embed"] = time.time() - t0
+        del enc, flat, off
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        self._features_train = fast.pool_counts(counts, self.ngram_embs_, mean=self.ngram_pooling == "mean")
+        self._y_train = y_enc
+        t0 = time.time()
+        self.fit_linear(eval_set=eval_set, verbose=verbose)
+        timings["fit_linear"] = time.time() - t0
+        self.timings_ = timings
+        return self
+
+    def _encode_y(self, y, fit=False):
+        """-> (kind, targets for the linear model: floats, class indices, or a 0/1 matrix)."""
+        if isinstance(self, RegressorMixin):
+            return "regression", np.asarray(y, np.float64)
+        y = np.asarray(y)
+        if fit:
+            self.multilabel_ = y.ndim == 2
+            self.classes_ = np.arange(y.shape[1]) if self.multilabel_ else unique_labels(y)
+        if self.multilabel_:
+            return "multilabel", y.astype(np.float32)
+        idx = np.searchsorted(self.classes_, y)
+        if np.any(idx >= len(self.classes_)) or np.any(self.classes_[np.minimum(idx, len(self.classes_) - 1)] != y):
+            raise ValueError("eval_set contains labels not seen in training")
+        return ("binary" if len(self.classes_) == 2 else "multiclass"), idx
+
+    def transform(self, X):
+        """(fast_inference) Document features: sum or mean of the embeddings of the document's training n-grams."""
+        from imodelsx.auglinear import fast
+
+        check_is_fitted(self, "ngram_embs_")
+        counts = fast.count_ngrams(list(X), self.ngrams, self.all_ngrams or self.ngrams == 1, vocab=self._vocab_index())
+        return fast.pool_counts(counts, self.ngram_embs_, mean=self.ngram_pooling == "mean")
+
+    def _vocab_index(self):
+        if getattr(self, "_vocab_index_", None) is None:
+            self._vocab_index_ = {g: j for j, g in enumerate(self.ngrams_list_)}
+        return self._vocab_index_
+
+    def fit_linear(self, linear_model=None, eval_set=None, verbose=False):
+        """(fast_inference) Refit only the linear model on the stored training features (no LM needed), e.g. to try
+        another linear_model or regularization, then rebuild the n-gram dictionary."""
+        from imodelsx.auglinear.fast import fold_blocks
+        from imodelsx.auglinear.fastdict import FastDict
+        from imodelsx.auglinear.linear import TorchLinear
+
+        F = self._features_train
+        self.mu_ = F.mean(0, dtype=np.float64)
+        self.sd_ = F.std(0, dtype=np.float64) + 1e-6
+        Z = ((F - self.mu_) / self.sd_).astype(np.float32)
+        est = linear_model if linear_model is not None else self.linear_model
+        if est is None:
+            est = (RidgeCV() if self.kind_ == "regression" else TorchLinear(kind="multilabel")
+                   if self.kind_ == "multilabel" else LogisticRegressionCV())
+        else:
+            est = sklearn.base.clone(est)
+        kw = {}
+        if eval_set is not None and "eval_set" in inspect.signature(est.fit).parameters:
+            cache = getattr(self, "_eval_cache", None)
+            if cache is None or cache[0] is not eval_set[0]:  # features of the same eval texts are reused
+                cache = (eval_set[0], self.transform(eval_set[0]))
+                self._eval_cache = cache
+            Zv = ((cache[1] - self.mu_) / self.sd_).astype(np.float32)
+            kw["eval_set"] = (Zv, self._encode_y(eval_set[1])[1])
+        warnings.filterwarnings("ignore", category=ConvergenceWarning)
+        est.fit(Z, self._y_train, **kw)
+        self.linear = est
+        W = np.atleast_2d(np.asarray(est.coef_, np.float64))
+        b = np.atleast_1d(np.asarray(est.intercept_, np.float64))
+        coef, const = fold_blocks(self.ngram_embs_, self.mu_, self.sd_, W, b)
+        self.coef_ngrams_ = coef  # [n_ngrams, n_outputs]
+        if getattr(self, "_gram_keys", None) is None:  # n-gram hashes: computed once, reused by every refit
+            from imodelsx.auglinear.fastdict import gram_keys
+            if any(g.count(" ") > 1 for g in self.ngrams_list_):
+                raise ValueError("fast_inference supports unigrams and bigrams only (ngrams <= 2)")
+            self._gram_keys = gram_keys(self.ngrams_list_)
+        self.fastdict_ = FastDict(self.ngrams_list_, coef, const, mean=self.ngram_pooling == "mean", keys=self._gram_keys)
+        self._coefs_dict_ = None
+        if verbose:
+            print(f"fit {type(est).__name__}; dictionary of {len(self.ngrams_list_):,} n-grams")
+        return self
+
+    def decision_function(self, X):
+        """(fast_inference) Linear scores (logits) from the compiled n-gram dictionary: [n] for regression and binary
+        classification, else [n, n_outputs]. Runs on CPU without the LM."""
+        check_is_fitted(self, "fastdict_")
+        scores, _ = self.fastdict_.score(X if isinstance(X, list) else list(X))
+        return scores[:, 0] if scores.shape[1] == 1 else scores
+
+    @property
+    def coefs_dict_(self):
+        """n-gram -> coefficient (a vector for multi-output models)."""
+        if getattr(self, "_coefs_dict_", None) is None and hasattr(self, "coef_ngrams_"):
+            c = self.coef_ngrams_[:, 0] if self.coef_ngrams_.shape[1] == 1 else self.coef_ngrams_
+            self._coefs_dict_ = dict(zip(self.ngrams_list_, c))
+        if getattr(self, "_coefs_dict_", None) is None:
+            raise AttributeError("coefs_dict_")
+        return self._coefs_dict_
+
+    @coefs_dict_.setter
+    def coefs_dict_(self, value):
+        self._coefs_dict_ = value
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state["_vocab_index_"] = None  # rebuilt on demand
+        state["_eval_cache"] = None
+        state["_gram_keys"] = None  # n-gram hashes, recomputed on the next refit
+        return state
 
     def _fit_zeroshot(self, model, tokenizer_embeddings, verbose):
         if verbose:

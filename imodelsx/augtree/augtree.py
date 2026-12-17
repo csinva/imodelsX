@@ -1,6 +1,5 @@
 from typing import Dict, List
 import numpy as np
-import imodels
 import imodelsx.augtree.llm
 from imodelsx.augtree.embed import EmbsManager
 from imodelsx.augtree.stump import Stump, StumpClassifier, StumpRegressor
@@ -75,6 +74,7 @@ class AugTree:
             X, _, feature_names = imodelsx.augtree.data.convert_text_data_to_counts_array(X_text, [], ngrams=1)
 
         # check and set some attributes
+        import imodels  # lazy: only needed here
         X, y, _ = imodels.util.arguments.check_fit_arguments(
             self, X, y, feature_names)
         if isinstance(X_text, list):

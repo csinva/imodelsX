@@ -100,7 +100,7 @@ Original paper: "KAN: Kolmogorov-Arnold Networks" <a href="https://arxiv.org/abs
 <h3>Methods</h3>
 <dl>
 <dt id="imodelsx.kan.kan_modules.KANGAMModule.forward"><code class="name flex">
-<span>def <span class="ident">forward</span></span>(<span>self, x: torch.Tensor, update_grid=False) ‑> Callable[..., Any]</span>
+<span>def <span class="ident">forward</span></span>(<span>self, x: torch.Tensor, update_grid=False) ‑> Callable[..., typing.Any]</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -492,13 +492,13 @@ def scaled_spline_weight(self):
     return bases.contiguous()</code></pre>
 </details>
 <div class="desc"><p>Compute the B-spline bases for the given input tensor.</p>
-<h2 id="args">Args</h2>
 <dl>
+<dt>Args</dt>
+<dt>-----=</dt>
 <dt><strong><code>x</code></strong> :&ensp;<code>torch.Tensor</code></dt>
 <dd>Input tensor of shape (batch_size, in_features).</dd>
-</dl>
-<h2 id="returns">Returns</h2>
-<dl>
+<dt>Returns</dt>
+<dt>-----=</dt>
 <dt><code>torch.Tensor</code></dt>
 <dd>B-spline bases tensor of shape (batch_size, in_features, grid_size + spline_order).</dd>
 </dl></div>
@@ -544,21 +544,21 @@ def scaled_spline_weight(self):
     return result.contiguous()</code></pre>
 </details>
 <div class="desc"><p>Compute the coefficients of the curve that interpolates the given points.</p>
-<h2 id="args">Args</h2>
 <dl>
+<dt>Args</dt>
+<dt>-----=</dt>
 <dt><strong><code>x</code></strong> :&ensp;<code>torch.Tensor</code></dt>
 <dd>Input tensor of shape (batch_size, in_features).</dd>
 <dt><strong><code>y</code></strong> :&ensp;<code>torch.Tensor</code></dt>
 <dd>Output tensor of shape (batch_size, in_features, out_features).</dd>
-</dl>
-<h2 id="returns">Returns</h2>
-<dl>
+<dt>Returns</dt>
+<dt>-----=</dt>
 <dt><code>torch.Tensor</code></dt>
 <dd>Coefficients tensor of shape (out_features, in_features, grid_size + spline_order).</dd>
 </dl></div>
 </dd>
 <dt id="imodelsx.kan.kan_modules.KANLinearModule.forward"><code class="name flex">
-<span>def <span class="ident">forward</span></span>(<span>self, x: torch.Tensor) ‑> Callable[..., Any]</span>
+<span>def <span class="ident">forward</span></span>(<span>self, x: torch.Tensor) ‑> Callable[..., typing.Any]</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -819,7 +819,7 @@ evaluation mode.
 <h3>Methods</h3>
 <dl>
 <dt id="imodelsx.kan.kan_modules.KANModule.forward"><code class="name flex">
-<span>def <span class="ident">forward</span></span>(<span>self, x: torch.Tensor, update_grid=False) ‑> Callable[..., Any]</span>
+<span>def <span class="ident">forward</span></span>(<span>self, x: torch.Tensor, update_grid=False) ‑> Callable[..., typing.Any]</span>
 </code></dt>
 <dd>
 <details class="source">

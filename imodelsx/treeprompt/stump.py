@@ -4,7 +4,6 @@ from abc import ABC, abstractmethod
 import logging
 import math
 import random
-import imodels
 import numpy as np
 from scipy.special import softmax
 from sklearn.metrics import accuracy_score

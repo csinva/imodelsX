@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">
+<meta name="generator" content="pdoc3 0.11.6">
+<title>imodelsx.auglinear.fastdict API documentation</title>
+<meta name="description" content="Compiled n-gram dictionary for fast Aug-Linear inference (no LM at test time) …">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/10up-sanitize.css/13.0.0/sanitize.min.css" integrity="sha512-y1dtMcuvtTMJc1yPgEqF0ZjQbhnc/bFhyvIyVNb9Zk5mIGtqVaAB1Ttl28su8AvFMOY0EwRbAe+HCLqj6W7/KA==" crossorigin>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/10up-sanitize.css/13.0.0/typography.min.css" integrity="sha512-Y1DYSb995BAfxobCkKepB1BqJJTPrOp3zPL74AWFugHHmmdcvO+C48WLrUOlhGMc0QG7AE3f7gmvvcrmX2fDoA==" crossorigin>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/default.min.css" crossorigin>
+<style>:root{--highlight-color:#fe9}.flex{display:flex !important}body{line-height:1.5em}#content{padding:20px}#sidebar{padding:1.5em;overflow:hidden}#sidebar > *:last-child{margin-bottom:2cm}.http-server-breadcrumbs{font-size:130%;margin:0 0 15px 0}#footer{font-size:.75em;padding:5px 30px;border-top:1px solid #ddd;text-align:right}#footer p{margin:0 0 0 1em;display:inline-block}#footer p:last-child{margin-right:30px}h1,h2,h3,h4,h5{font-weight:300}h1{font-size:2.5em;line-height:1.1em}h2{font-size:1.75em;margin:2em 0 .50em 0}h3{font-size:1.4em;margin:1.6em 0 .7em 0}h4{margin:0;font-size:105%}h1:target,h2:target,h3:target,h4:target,h5:target,h6:target{background:var(--highlight-color);padding:.2em 0}a{color:#058;text-decoration:none;transition:color .2s ease-in-out}a:visited{color:#503}a:hover{color:#b62}.title code{font-weight:bold}h2[id^="header-"]{margin-top:2em}.ident{color:#900;font-weight:bold}pre code{font-size:.8em;line-height:1.4em;padding:1em;display:block}code{background:#f3f3f3;font-family:"DejaVu Sans Mono",monospace;padding:1px 4px;overflow-wrap:break-word}h1 code{background:transparent}pre{border-top:1px solid #ccc;border-bottom:1px solid #ccc;margin:1em 0}#http-server-module-list{display:flex;flex-flow:column}#http-server-module-list div{display:flex}#http-server-module-list dt{min-width:10%}#http-server-module-list p{margin-top:0}.toc ul,#index{list-style-type:none;margin:0;padding:0}#index code{background:transparent}#index h3{border-bottom:1px solid #ddd}#index ul{padding:0}#index h4{margin-top:.6em;font-weight:bold}@media (min-width:200ex){#index .two-column{column-count:2}}@media (min-width:300ex){#index .two-column{column-count:3}}dl{margin-bottom:2em}dl dl:last-child{margin-bottom:4em}dd{margin:0 0 1em 3em}#header-classes + dl > dd{margin-bottom:3em}dd dd{margin-left:2em}dd p{margin:10px 0}.name{background:#eee;font-size:.85em;padding:5px 10px;display:inline-block;min-width:40%}.name:hover{background:#e0e0e0}dt:target .name{background:var(--highlight-color)}.name > span:first-child{white-space:nowrap}.name.class > span:nth-child(2){margin-left:.4em}.inherited{color:#999;border-left:5px solid #eee;padding-left:1em}.inheritance em{font-style:normal;font-weight:bold}.desc h2{font-weight:400;font-size:1.25em}.desc h3{font-size:1em}.desc dt code{background:inherit}.source > summary,.git-link-div{color:#666;text-align:right;font-weight:400;font-size:.8em;text-transform:uppercase}.source summary > *{white-space:nowrap;cursor:pointer}.git-link{color:inherit;margin-left:1em}.source pre{max-height:500px;overflow:auto;margin:0}.source pre code{font-size:12px;overflow:visible;min-width:max-content}.hlist{list-style:none}.hlist li{display:inline}.hlist li:after{content:',\2002'}.hlist li:last-child:after{content:none}.hlist .hlist{display:inline;padding-left:1em}img{max-width:100%}td{padding:0 .5em}.admonition{padding:.1em 1em;margin:1em 0}.admonition-title{font-weight:bold}.admonition.note,.admonition.info,.admonition.important{background:#aef}.admonition.todo,.admonition.versionadded,.admonition.tip,.admonition.hint{background:#dfd}.admonition.warning,.admonition.versionchanged,.admonition.deprecated{background:#fd4}.admonition.error,.admonition.danger,.admonition.caution{background:lightpink}</style>
+<style media="screen and (min-width: 700px)">@media screen and (min-width:700px){#sidebar{width:30%;height:100vh;overflow:auto;position:sticky;top:0}#content{width:70%;max-width:100ch;padding:3em 4em;border-left:1px solid #ddd}pre code{font-size:1em}.name{font-size:1em}main{display:flex;flex-direction:row-reverse;justify-content:flex-end}.toc ul ul,#index ul ul{padding-left:1em}.toc > ul > li{margin-top:.5em}}</style>
+<style media="print">@media print{#sidebar h1{page-break-before:always}.source{display:none}}@media print{*{background:transparent !important;color:#000 !important;box-shadow:none !important;text-shadow:none !important}a[href]:after{content:" (" attr(href) ")";font-size:90%}a[href][title]:after{content:none}abbr[title]:after{content:" (" attr(title) ")"}.ir a:after,a[href^="javascript:"]:after,a[href^="#"]:after{content:""}pre,blockquote{border:1px solid #999;page-break-inside:avoid}thead{display:table-header-group}tr,img{page-break-inside:avoid}img{max-width:100% !important}@page{margin:0.5cm}p,h2,h3{orphans:3;widows:3}h1,h2,h3,h4,h5,h6{page-break-after:avoid}}</style>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha512-D9gUyxqja7hBtkWpPWGt9wfbfaMGVt9gnyCvYa+jojwwPHLCzUm5i8rpk7vD7wNee9bA35eYIjobYPaQuKS1MQ==" crossorigin></script>
+<script>window.addEventListener('DOMContentLoaded', () => {
+hljs.configure({languages: ['bash', 'css', 'diff', 'graphql', 'ini', 'javascript', 'json', 'plaintext', 'python', 'python-repl', 'rust', 'shell', 'sql', 'typescript', 'xml', 'yaml']});
+hljs.highlightAll();
+/* Collapse source docstrings */
+setTimeout(() => {
+[...document.querySelectorAll('.hljs.language-python > .hljs-string')]
+.filter(el => el.innerHTML.length > 200 && ['"""', "'''"].includes(el.innerHTML.substring(0, 3)))
+.forEach(el => {
+let d = document.createElement('details');
+d.classList.add('hljs-string');
+d.innerHTML = '<summary>"""</summary>' + el.innerHTML.substring(3);
+el.replaceWith(d);
+});
+}, 100);
+})</script>
+</head>
+<body>
+<main>
+<article id="content">
+<header>
+<h1 class="title">Module <code>imodelsx.auglinear.fastdict</code></h1>
+</header>
+<section id="section-intro">
+<p>Compiled n-gram dictionary for fast Aug-Linear inference (no LM at test time).</p>
+<p>A linear model on standardized, mean- (or sum-) pooled n-gram embeddings collapses to one score vector per n-gram:
+score(doc) = const + (1 / n_seen) * sum_{seen n-grams g of doc} c_g
+(mean pooling; sum pooling drops 1/n_seen)
+with c_g = W (e_g / sd) and const = b - W (mu / sd) (see fold()). n-grams not in the dictionary are dropped.</p>
+<p>FastDict scores documents with one compiled pass per document (Numba, parallel over documents, GIL released):
+* tokenization identical to TOKEN_RE (\w+ runs or single [^\w\s] characters), via a per-code-point class table;
+* Python strings are read in place (CPython compact str layout, checked at import; else a UTF-8 path);
+* each token is hashed over its code points (FNV-1a + splitmix64 finalizer) into 64-bit unigram / bigram keys;
+* two open-addressing hash tables (unigrams, bigrams) hold key and scores in the same slot;
+* keys are probed with software prefetch, so the table's cache misses overlap.
+Throughput on one Xeon 8468V core is about 200 MiB of text per second (about 1.8 GiB/s on 12 cores).</p>
+</section>
+<section>
+</section>
+<section>
+</section>
+<section>
+<h2 class="section-title" id="header-functions">Functions</h2>
+<dl>
+<dt id="imodelsx.auglinear.fastdict.build_tables"><code class="name flex">
+<span>def <span class="ident">build_tables</span></span>(<span>grams: list[str], coef: numpy.ndarray, load: float = 0.5, keys=None)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def build_tables(grams: list[str], coef: np.ndarray, load: float = 0.5, keys=None):
+    &#34;&#34;&#34;Two open-addressing tables (unigrams, bigrams); row = [key (uint64), C float32 scores packed after it];
+    capacity = 2^k &gt;= len/load. The unigram table is small (about 1M rows, tens of MB), so it stays in cache.&#34;&#34;&#34;
+    coef = np.ascontiguousarray(coef, np.float32)
+    keys, big = gram_keys(grams) if keys is None else keys
+    iu, ib = np.flatnonzero(~big), np.flatnonzero(big)
+    return _table(keys[iu], coef[iu], load, grams, iu), _table(keys[ib], coef[ib], load, grams, ib)</code></pre>
+</details>
+<div class="desc"><p>Two open-addressing tables (unigrams, bigrams); row = [key (uint64), C float32 scores packed after it];
+capacity = 2^k &gt;= len/load. The unigram table is small (about 1M rows, tens of MB), so it stays in cache.</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fastdict.charclass"><code class="name flex">
+<span>def <span class="ident">charclass</span></span>(<span>) ‑> numpy.ndarray</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def charclass() -&gt; np.ndarray:
+    &#34;&#34;&#34;uint8[0x110000]: WORD / SPACE / OTHER for every code point, from the tokenizer&#39;s own regex (cached).&#34;&#34;&#34;
+    f = CACHE / &#34;charclass.npy&#34;
+    if f.exists():
+        return np.load(f)
+    w, sp = regex.compile(r&#34;\w&#34;), regex.compile(r&#34;\s&#34;)
+    cls = np.full(0x110000, OTHER, np.uint8)
+    for cp in range(0x110000):
+        c = chr(cp)
+        if w.fullmatch(c):
+            cls[cp] = WORD
+        elif sp.fullmatch(c):
+            cls[cp] = SPACE
+    CACHE.mkdir(parents=True, exist_ok=True)
+    np.save(f, cls)
+    return cls</code></pre>
+</details>
+<div class="desc"><p>uint8[0x110000]: WORD / SPACE / OTHER for every code point, from the tokenizer's own regex (cached).</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fastdict.doc_ngrams"><code class="name flex">
+<span>def <span class="ident">doc_ngrams</span></span>(<span>text: str, n: int = 2, all_ngrams: bool = True) ‑> list</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def doc_ngrams(text: str, n: int = 2, all_ngrams: bool = True) -&gt; list:
+    &#34;&#34;&#34;Word n-grams of a document: tokens are \\w+ runs or single [^\\w\\s] characters (case kept), joined by a space.
+    all_ngrams=True gives every order 1..n, else only order n. This is the tokenizer FastDict reproduces.&#34;&#34;&#34;
+    toks = TOKEN_RE.findall(text)
+    out = list(toks) if (all_ngrams or n == 1) else []
+    for k in range(2, n + 1):
+        if all_ngrams or k == n:
+            out.extend(&#34; &#34;.join(toks[i: i + k]) for i in range(len(toks) - k + 1))
+    return out</code></pre>
+</details>
+<div class="desc"><p>Word n-grams of a document: tokens are \w+ runs or single [^\w\s] characters (case kept), joined by a space.
+all_ngrams=True gives every order 1..n, else only order n. This is the tokenizer FastDict reproduces.</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fastdict.fold"><code class="name flex">
+<span>def <span class="ident">fold</span></span>(<span>E, mu, sd, W, b)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def fold(E, mu, sd, W, b):
+    &#34;&#34;&#34;Collapse (embeddings E [V, d], standardization mu/sd [d], linear layer W [C, d], b [C]) into per-n-gram
+    scores coef [V, C] and the constant [C]: W((mean_g e_g - mu) / sd) + b = mean_g coef_g + const.&#34;&#34;&#34;
+    Ws = (W / sd[None, :]).T.astype(np.float32)  # [d, C]
+    return (E.astype(np.float32) @ Ws), (b - (mu / sd) @ W.T).astype(np.float32)</code></pre>
+</details>
+<div class="desc"><p>Collapse (embeddings E [V, d], standardization mu/sd [d], linear layer W [C, d], b [C]) into per-n-gram
+scores coef [V, C] and the constant [C]: W((mean_g e_g - mu) / sd) + b = mean_g coef_g + const.</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fastdict.gram_keys"><code class="name flex">
+<span>def <span class="ident">gram_keys</span></span>(<span>grams: list[str])</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def gram_keys(grams: list[str]):
+    &#34;&#34;&#34;-&gt; (64-bit keys, is-bigram flags) of the n-gram strings; depends only on the strings, so it can be computed
+    once and reused when the same n-grams get new coefficients (build_tables(..., keys=)).&#34;&#34;&#34;
+    cps = np.frombuffer(&#34;\n&#34;.join(grams).encode(&#34;utf-32-le&#34;, &#34;surrogatepass&#34;), np.uint32)
+    nl = np.flatnonzero(cps == 10)
+    starts = np.concatenate([[0], nl + 1]).astype(np.int64)
+    ends = np.concatenate([nl, [len(cps)]]).astype(np.int64)
+    return _gram_keys(cps, starts, ends)</code></pre>
+</details>
+<div class="desc"><p>-&gt; (64-bit keys, is-bigram flags) of the n-gram strings; depends only on the strings, so it can be computed
+once and reused when the same n-grams get new coefficients (build_tables(&hellip;, keys=)).</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fastdict.reference"><code class="name flex">
+<span>def <span class="ident">reference</span></span>(<span>texts, grams, coef, const, mean: bool = True)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def reference(texts, grams, coef, const, mean: bool = True):
+    &#34;&#34;&#34;Reference: Python tokenizer + dict, plus mean (or sum) over seen n-grams.&#34;&#34;&#34;
+    idx = {g: i for i, g in enumerate(grams)}
+    out = np.empty((len(texts), coef.shape[1]), np.float32)
+    nseen = np.empty(len(texts), np.int64)
+    for d, t in enumerate(texts):
+        rows = [j for j in map(idx.get, doc_ngrams(t, 2)) if j is not None]
+        nseen[d] = len(rows)
+        out[d] = const + (coef[rows].sum(0) / (max(len(rows), 1) if mean else 1) if rows else 0)
+    return out, nseen</code></pre>
+</details>
+<div class="desc"><p>Reference: Python tokenizer + dict, plus mean (or sum) over seen n-grams.</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fastdict.to_buffer"><code class="name flex">
+<span>def <span class="ident">to_buffer</span></span>(<span>texts: list[str])</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def to_buffer(texts: list[str]):
+    &#34;&#34;&#34;One UTF-8 buffer + per-document byte ranges (each document encoded on its own).&#34;&#34;&#34;
+    try:
+        parts = [t.encode() for t in texts]
+    except UnicodeEncodeError:  # lone surrogates
+        parts = [t.encode(&#34;utf-8&#34;, &#34;surrogatepass&#34;) for t in texts]
+    ends = np.cumsum(np.fromiter(map(len, parts), np.int64, len(parts)))
+    return np.frombuffer(b&#34;&#34;.join(parts), np.uint8), np.concatenate([[0], ends[:-1]]).astype(np.int64), ends</code></pre>
+</details>
+<div class="desc"><p>One UTF-8 buffer + per-document byte ranges (each document encoded on its own).</p></div>
+</dd>
+</dl>
+</section>
+<section>
+<h2 class="section-title" id="header-classes">Classes</h2>
+<dl>
+<dt id="imodelsx.auglinear.fastdict.FastDict"><code class="flex name class">
+<span>class <span class="ident">FastDict</span></span>
+<span>(</span><span>grams: list,<br>coef: numpy.ndarray,<br>const=None,<br>mean: bool = True,<br>load: float = 0.5,<br>pf: int = 32,<br>chunk: int = 16,<br>keys=None)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">class FastDict:
+    &#34;&#34;&#34;Compiled dictionary from n-grams (unigrams &#39;tok&#39; and bigrams &#39;tok1 tok2&#39;, as doc_ngrams gives) to score vectors.
+
+    score(texts) returns, per document, const + the mean (mean=True) or sum of the score vectors of its n-grams found
+    in the dictionary, plus how many were found. Exact against reference() (Python tokenizer + dict).&#34;&#34;&#34;
+
+    def __init__(self, grams: list, coef: np.ndarray, const=None, mean: bool = True, load: float = 0.5, pf: int = PF,
+                 chunk: int = 16, keys=None):
+        coef = np.asarray(coef, np.float32)
+        if coef.ndim == 1:
+            coef = coef[:, None]
+        if keys is None and any(g.count(&#34; &#34;) &gt; 1 for g in grams):
+            raise ValueError(&#34;FastDict supports unigrams and bigrams only (ngrams &lt;= 2)&#34;)
+        self.mean = bool(mean)
+        self.C = coef.shape[1]
+        self.tu, self.tb = build_tables(grams, coef, load, keys)  # keys: optional cached gram_keys(grams)
+        self.const = np.zeros(self.C, np.float32) if const is None else np.asarray(const, np.float32)
+        self.cls = charclass()
+        self.pf = pf
+        self.chunk = chunk  # numba parallel chunk size (0 = static split of the documents over threads)
+
+    def score(self, texts: list[str]):
+        &#34;&#34;&#34;-&gt; (scores [n, C] float32, n_seen [n] int64). Reads the str objects in place (no encoding).&#34;&#34;&#34;
+        if not STR_OK or any(type(t) is not str for t in texts):
+            return self.score_bytes(*to_buffer(texts))
+        addrs = np.fromiter(map(id, texts), np.int64, len(texts))
+        out = np.empty((len(texts), self.C), np.float32)
+        nseen = np.empty(len(texts), np.int64)
+        prev = nb.set_parallel_chunksize(self.chunk)
+        _score_str(addrs, self.cls, self.tu, self.tb, self.C, self.const, out, nseen, self.pf, self.mean)
+        nb.set_parallel_chunksize(prev)
+        return out, nseen  # `texts` (and so every str) stays referenced by the caller during the call
+
+    def score_bytes(self, buf: np.ndarray, starts: np.ndarray, ends: np.ndarray):
+        &#34;&#34;&#34;Score documents already in UTF-8 (e.g. read from disk): buf uint8, byte ranges [starts, ends).&#34;&#34;&#34;
+        out = np.empty((len(starts), self.C), np.float32)
+        nseen = np.empty(len(starts), np.int64)
+        prev = nb.set_parallel_chunksize(self.chunk)
+        _score_utf8(buf, starts, ends, self.cls, self.tu, self.tb, self.C, self.const, out, nseen, self.pf, self.mean)
+        nb.set_parallel_chunksize(prev)
+        return out, nseen</code></pre>
+</details>
+<div class="desc"><p>Compiled dictionary from n-grams (unigrams 'tok' and bigrams 'tok1 tok2', as doc_ngrams gives) to score vectors.</p>
+<p>score(texts) returns, per document, const + the mean (mean=True) or sum of the score vectors of its n-grams found
+in the dictionary, plus how many were found. Exact against reference() (Python tokenizer + dict).</p></div>
+<h3>Methods</h3>
+<dl>
+<dt id="imodelsx.auglinear.fastdict.FastDict.score"><code class="name flex">
+<span>def <span class="ident">score</span></span>(<span>self, texts: list[str])</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def score(self, texts: list[str]):
+    &#34;&#34;&#34;-&gt; (scores [n, C] float32, n_seen [n] int64). Reads the str objects in place (no encoding).&#34;&#34;&#34;
+    if not STR_OK or any(type(t) is not str for t in texts):
+        return self.score_bytes(*to_buffer(texts))
+    addrs = np.fromiter(map(id, texts), np.int64, len(texts))
+    out = np.empty((len(texts), self.C), np.float32)
+    nseen = np.empty(len(texts), np.int64)
+    prev = nb.set_parallel_chunksize(self.chunk)
+    _score_str(addrs, self.cls, self.tu, self.tb, self.C, self.const, out, nseen, self.pf, self.mean)
+    nb.set_parallel_chunksize(prev)
+    return out, nseen  # `texts` (and so every str) stays referenced by the caller during the call</code></pre>
+</details>
+<div class="desc"><p>-&gt; (scores [n, C] float32, n_seen [n] int64). Reads the str objects in place (no encoding).</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fastdict.FastDict.score_bytes"><code class="name flex">
+<span>def <span class="ident">score_bytes</span></span>(<span>self, buf: numpy.ndarray, starts: numpy.ndarray, ends: numpy.ndarray)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def score_bytes(self, buf: np.ndarray, starts: np.ndarray, ends: np.ndarray):
+    &#34;&#34;&#34;Score documents already in UTF-8 (e.g. read from disk): buf uint8, byte ranges [starts, ends).&#34;&#34;&#34;
+    out = np.empty((len(starts), self.C), np.float32)
+    nseen = np.empty(len(starts), np.int64)
+    prev = nb.set_parallel_chunksize(self.chunk)
+    _score_utf8(buf, starts, ends, self.cls, self.tu, self.tb, self.C, self.const, out, nseen, self.pf, self.mean)
+    nb.set_parallel_chunksize(prev)
+    return out, nseen</code></pre>
+</details>
+<div class="desc"><p>Score documents already in UTF-8 (e.g. read from disk): buf uint8, byte ranges [starts, ends).</p></div>
+</dd>
+</dl>
+</dd>
+</dl>
+</section>
+</article>
+<nav id="sidebar">
+<div class="toc">
+<ul></ul>
+</div>
+<ul id="index">
+<li><h3>Super-module</h3>
+<ul>
+<li><code><a title="imodelsx.auglinear" href="index.html">imodelsx.auglinear</a></code></li>
+</ul>
+</li>
+<li><h3><a href="#header-functions">Functions</a></h3>
+<ul class="two-column">
+<li><code><a title="imodelsx.auglinear.fastdict.build_tables" href="#imodelsx.auglinear.fastdict.build_tables">build_tables</a></code></li>
+<li><code><a title="imodelsx.auglinear.fastdict.charclass" href="#imodelsx.auglinear.fastdict.charclass">charclass</a></code></li>
+<li><code><a title="imodelsx.auglinear.fastdict.doc_ngrams" href="#imodelsx.auglinear.fastdict.doc_ngrams">doc_ngrams</a></code></li>
+<li><code><a title="imodelsx.auglinear.fastdict.fold" href="#imodelsx.auglinear.fastdict.fold">fold</a></code></li>
+<li><code><a title="imodelsx.auglinear.fastdict.gram_keys" href="#imodelsx.auglinear.fastdict.gram_keys">gram_keys</a></code></li>
+<li><code><a title="imodelsx.auglinear.fastdict.reference" href="#imodelsx.auglinear.fastdict.reference">reference</a></code></li>
+<li><code><a title="imodelsx.auglinear.fastdict.to_buffer" href="#imodelsx.auglinear.fastdict.to_buffer">to_buffer</a></code></li>
+</ul>
+</li>
+<li><h3><a href="#header-classes">Classes</a></h3>
+<ul>
+<li>
+<h4><code><a title="imodelsx.auglinear.fastdict.FastDict" href="#imodelsx.auglinear.fastdict.FastDict">FastDict</a></code></h4>
+<ul class="">
+<li><code><a title="imodelsx.auglinear.fastdict.FastDict.score" href="#imodelsx.auglinear.fastdict.FastDict.score">score</a></code></li>
+<li><code><a title="imodelsx.auglinear.fastdict.FastDict.score_bytes" href="#imodelsx.auglinear.fastdict.FastDict.score_bytes">score_bytes</a></code></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</nav>
+</main>
+<footer id="footer">
+<p>Generated by <a href="https://pdoc3.github.io/pdoc" title="pdoc: Python API documentation generator"><cite>pdoc</cite> 0.11.6</a>.</p>
+</footer>
+</body>
+</html>

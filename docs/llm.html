@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">
 <meta name="generator" content="pdoc3 0.11.6">
 <title>imodelsx.llm API documentation</title>
-<meta name="description" content="">
+<meta name="description" content="Lightweight wrapper for calling LLMs from different providers, with caching …">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/10up-sanitize.css/13.0.0/sanitize.min.css" integrity="sha512-y1dtMcuvtTMJc1yPgEqF0ZjQbhnc/bFhyvIyVNb9Zk5mIGtqVaAB1Ttl28su8AvFMOY0EwRbAe+HCLqj6W7/KA==" crossorigin>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/10up-sanitize.css/13.0.0/typography.min.css" integrity="sha512-Y1DYSb995BAfxobCkKepB1BqJJTPrOp3zPL74AWFugHHmmdcvO+C48WLrUOlhGMc0QG7AE3f7gmvvcrmX2fDoA==" crossorigin>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/default.min.css" crossorigin>
@@ -36,6 +36,27 @@ el.replaceWith(d);
 <h1 class="title">Module <code>imodelsx.llm</code></h1>
 </header>
 <section id="section-intro">
+<p>Lightweight wrapper for calling LLMs from different providers, with caching.</p>
+<p>Example usage:
+import imodelsx.llm
+llm = imodelsx.llm.get_llm('gpt2')
+# local huggingface model
+llm('may the force be')
+# returns ' with you'
+llm = imodelsx.llm.get_llm('claude-code:haiku')
+# claude code CLI (uses your claude login)
+llm('What is the capital of Spain?')
+# returns 'Madrid'</p>
+<p>Checkpoints can be prefixed with a provider as "provider:model" (see PROVIDERS).
+Without a prefix the provider is inferred from the checkpoint name:
+gpt-<em>, o1</em>, o3<em>, o4</em>
+-&gt; openai (if an OpenAI key is found, else the legacy azure setup)
+claude-*
+-&gt; anthropic (if an Anthropic key is found, else claude-code)
+anything else
+-&gt; hf (local huggingface model)</p>
+<p>API keys are looked up in this order: the api_key argument, the environment variable
+in API_KEY_ENV_VARS, then a file at ~/.<ENV_VAR_NAME> (e.g. ~/.OPENAI_API_KEY).</p>
 </section>
 <section>
 </section>
@@ -44,8 +65,32 @@ el.replaceWith(d);
 <section>
 <h2 class="section-title" id="header-functions">Functions</h2>
 <dl>
+<dt id="imodelsx.llm.get_api_key"><code class="name flex">
+<span>def <span class="ident">get_api_key</span></span>(<span>provider: str, api_key: str | None = None) ‑> str | None</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def get_api_key(provider: str, api_key: Optional[str] = None) -&gt; Optional[str]:
+    &#34;&#34;&#34;Return the api key for a provider (argument &gt; env var &gt; ~/.&lt;ENV_VAR&gt; file)&#34;&#34;&#34;
+    if api_key:
+        return api_key
+    env_var = API_KEY_ENV_VARS.get(provider)
+    if env_var is None:
+        return None
+    if os.environ.get(env_var):
+        return os.environ[env_var]
+    key_file = expanduser(f&#39;~/.{env_var}&#39;)
+    if os.path.exists(key_file):
+        return open(key_file, &#39;r&#39;).read().strip()
+    return None</code></pre>
+</details>
+<div class="desc"><p>Return the api key for a provider (argument &gt; env var &gt; ~/.<ENV_VAR> file)</p></div>
+</dd>
 <dt id="imodelsx.llm.get_llm"><code class="name flex">
-<span>def <span class="ident">get_llm</span></span>(<span>checkpoint,<br>seed=1,<br>role: str = None,<br>repeat_delay: float | None = None,<br>CACHE_DIR='/home/chansingh/.CACHE_LLM')</span>
+<span>def <span class="ident">get_llm</span></span>(<span>checkpoint,<br>seed=1,<br>role: str = None,<br>repeat_delay: float | None = None,<br>CACHE_DIR='/home/chandan.singh/.CACHE_LLM',<br>provider: str | None = None,<br>api_key: str | None = None,<br>**kwargs)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -58,101 +103,189 @@ el.replaceWith(d);
     role: str = None,
     repeat_delay: Optional[float] = None,
     CACHE_DIR=LLM_CONFIG[&#34;CACHE_DIR&#34;],
+    provider: Optional[str] = None,
+    api_key: Optional[str] = None,
+    **kwargs,
 ):
+    &#34;&#34;&#34;Get an LLM with a call function and caching capabilities
+
+    Params
+    ------
+    checkpoint: str
+        Model name, optionally prefixed with a provider, e.g. &#39;gpt2&#39;, &#39;Qwen/Qwen2.5-0.5B-Instruct&#39;,
+        &#39;gpt-4o&#39;, &#39;anthropic:claude-haiku-5-5&#39;, &#39;claude-code:haiku&#39;, &#39;codex:gpt-5-codex&#39;, &#39;hf-api:meta-llama/Llama-3.1-8B-Instruct&#39;
+    seed: int
+        Seed (part of the cache key; for hf models this also sets torch.manual_seed)
+    role: str
+        System prompt for chat models
+    repeat_delay: float
+        Seconds to wait before retrying a failed API call (None raises the error instead)
+    CACHE_DIR: str
+        Where to cache outputs (None disables caching)
+    provider: str
+        One of PROVIDERS (overrides any prefix / inference from the checkpoint)
+    api_key: str
+        API key / token for the provider (otherwise read from env var or ~/.&lt;ENV_VAR&gt;)
+    kwargs
+        Passed to the LLM class (e.g. cli_path, timeout for claude-code / codex)
+    &#34;&#34;&#34;
     if repeat_delay is not None:
         LLM_CONFIG[&#34;LLM_REPEAT_DELAY&#34;] = repeat_delay
 
-    &#34;&#34;&#34;Get an LLM with a call function and caching capabilities&#34;&#34;&#34;
-    if any(checkpoint.startswith(prefix) for prefix in [&#34;gpt-3&#34;, &#34;gpt-4&#34;, &#34;o3&#34;, &#34;o4&#34;, &#34;gpt-5&#34;]):
-        return LLM_Chat(checkpoint, seed, role, CACHE_DIR)
-    elif &#39;meta-llama&#39; in checkpoint and &#39;Instruct&#39; in checkpoint:
-        if os.environ[&#39;HF_TOKEN&#39;] is None:
-            raise ValueError(
-                &#34;You must set the HF_TOKEN environment variable to use this model.&#34;)
-        return LLM_HF_Pipeline(checkpoint, CACHE_DIR)
-    else:
+    provider, checkpoint = parse_checkpoint(checkpoint, provider)
+    if provider == &#39;hf&#39;:
+        token = get_api_key(&#39;hf&#39;, api_key)
+        if &#39;meta-llama&#39; in checkpoint and &#39;Instruct&#39; in checkpoint:
+            if token is None:
+                raise ValueError(
+                    &#34;You must set the HF_TOKEN environment variable (or pass api_key) to use this model.&#34;)
+            return LLM_HF_Pipeline(checkpoint, CACHE_DIR, token=token)
         # warning: this sets torch.manual_seed(seed)
-        return LLM_HF(checkpoint, seed=seed, CACHE_DIR=CACHE_DIR)</code></pre>
+        return LLM_HF(checkpoint, seed=seed, CACHE_DIR=CACHE_DIR, token=token)
+
+    llm_class = {
+        &#39;openai&#39;: LLM_Chat,
+        &#39;azure&#39;: LLM_Chat,
+        &#39;anthropic&#39;: LLM_Anthropic,
+        &#39;claude-code&#39;: LLM_ClaudeCode,
+        &#39;codex&#39;: LLM_Codex,
+        &#39;hf-api&#39;: LLM_HF_API,
+    }[provider]
+    return llm_class(checkpoint, seed=seed, role=role, CACHE_DIR=CACHE_DIR,
+                     api_key=api_key, provider=provider, **kwargs)</code></pre>
 </details>
-<div class="desc"></div>
+<div class="desc"><p>Get an LLM with a call function and caching capabilities</p>
+<h2 id="params">Params</h2>
+<p>checkpoint: str
+Model name, optionally prefixed with a provider, e.g. 'gpt2', 'Qwen/Qwen2.5-0.5B-Instruct',
+'gpt-4o', 'anthropic:claude-haiku-5-5', 'claude-code:haiku', 'codex:gpt-5-codex', 'hf-api:meta-llama/Llama-3.1-8B-Instruct'
+seed: int
+Seed (part of the cache key; for hf models this also sets torch.manual_seed)
+role: str
+System prompt for chat models
+repeat_delay: float
+Seconds to wait before retrying a failed API call (None raises the error instead)
+CACHE_DIR: str
+Where to cache outputs (None disables caching)
+provider: str
+One of PROVIDERS (overrides any prefix / inference from the checkpoint)
+api_key: str
+API key / token for the provider (otherwise read from env var or ~/.<ENV_VAR>)
+kwargs
+Passed to the LLM class (e.g. cli_path, timeout for claude-code / codex)</p></div>
 </dd>
-<dt id="imodelsx.llm.load_hf_model"><code class="name flex">
-<span>def <span class="ident">load_hf_model</span></span>(<span>checkpoint: str) ‑> transformers.modeling_utils.PreTrainedModel</span>
+<dt id="imodelsx.llm.is_api_checkpoint"><code class="name flex">
+<span>def <span class="ident">is_api_checkpoint</span></span>(<span>checkpoint: str) ‑> bool</span>
 </code></dt>
 <dd>
 <details class="source">
 <summary>
 <span>Expand source code</span>
 </summary>
-<pre><code class="python">def load_hf_model(checkpoint: str) -&gt; transformers.PreTrainedModel:
-    # set checkpoint
-    kwargs = {
-        &#34;pretrained_model_name_or_path&#34;: checkpoint,
-        &#34;output_hidden_states&#34;: False,
-        # &#34;pad_token_id&#34;: tokenizer.eos_token_id,
-        &#34;low_cpu_mem_usage&#34;: True,
-    }
+<pre><code class="python">def is_api_checkpoint(checkpoint: str) -&gt; bool:
+    &#34;&#34;&#34;True if the checkpoint is served by an API / CLI provider (chat-style) rather than a local HF model&#34;&#34;&#34;
+    return parse_checkpoint(checkpoint)[0] != &#39;hf&#39;</code></pre>
+</details>
+<div class="desc"><p>True if the checkpoint is served by an API / CLI provider (chat-style) rather than a local HF model</p></div>
+</dd>
+<dt id="imodelsx.llm.load_hf_model"><code class="name flex">
+<span>def <span class="ident">load_hf_model</span></span>(<span>checkpoint: str, token: str | None = None) ‑> transformers.modeling_utils.PreTrainedModel</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def load_hf_model(checkpoint: str, token: Optional[str] = None) -&gt; transformers.PreTrainedModel:
+    token = token or os.environ.get(&#39;HF_TOKEN&#39;)
+    # float16 is slow / unsupported for many ops on cpu
+    dtype = torch.float16 if torch.cuda.is_available() else torch.float32
     if &#34;google/flan&#34; in checkpoint:
         return T5ForConditionalGeneration.from_pretrained(
-            checkpoint, device_map=&#34;auto&#34;, torch_dtype=torch.float16
+            checkpoint, device_map=&#34;auto&#34;, torch_dtype=dtype
         )
     elif checkpoint == &#34;EleutherAI/gpt-j-6B&#34;:
         return AutoModelForCausalLM.from_pretrained(
             checkpoint,
             revision=&#34;float16&#34;,
-            torch_dtype=torch.float16,
-            **kwargs,
+            torch_dtype=dtype,
+            output_hidden_states=False,
+            low_cpu_mem_usage=True,
         )
     elif &#34;llama-2&#34; in checkpoint.lower():
         return AutoModelForCausalLM.from_pretrained(
             checkpoint,
-            torch_dtype=torch.float16,
+            torch_dtype=dtype,
             device_map=&#34;auto&#34;,
-            token=os.environ[&#39;HF_TOKEN&#39;],
+            token=token,
             offload_folder=&#34;offload&#34;,
         )
-    elif &#39;microsoft/phi&#39; in checkpoint:
-        return AutoModelForCausalLM.from_pretrained(
-            checkpoint
-        )
-    elif checkpoint == &#34;gpt-xl&#34;:
+    elif &#39;microsoft/phi&#39; in checkpoint or checkpoint == &#34;gpt-xl&#34;:
         return AutoModelForCausalLM.from_pretrained(checkpoint)
     else:
         return AutoModelForCausalLM.from_pretrained(
             checkpoint,
             device_map=&#34;auto&#34;,
-            torch_dtype=torch.float16,
-            token=os.environ[&#39;HF_TOKEN&#39;],
+            torch_dtype=dtype,
+            token=token,
         )</code></pre>
 </details>
 <div class="desc"></div>
 </dd>
 <dt id="imodelsx.llm.load_tokenizer"><code class="name flex">
-<span>def <span class="ident">load_tokenizer</span></span>(<span>checkpoint: str) ‑> transformers.tokenization_utils.PreTrainedTokenizer</span>
+<span>def <span class="ident">load_tokenizer</span></span>(<span>checkpoint: str, token: str | None = None) ‑> transformers.tokenization_python.PythonBackend</span>
 </code></dt>
 <dd>
 <details class="source">
 <summary>
 <span>Expand source code</span>
 </summary>
-<pre><code class="python">def load_tokenizer(checkpoint: str) -&gt; transformers.PreTrainedTokenizer:
+<pre><code class="python">def load_tokenizer(checkpoint: str, token: Optional[str] = None) -&gt; transformers.PreTrainedTokenizer:
+    token = token or os.environ.get(&#39;HF_TOKEN&#39;)
     if &#34;facebook/opt&#34; in checkpoint:
         # opt can&#39;t use fast tokenizer
         tokenizer = AutoTokenizer.from_pretrained(
-            checkpoint, use_fast=False, padding_side=&#39;left&#39;, token=os.environ[&#39;HF_TOKEN&#39;])
+            checkpoint, use_fast=False, padding_side=&#39;left&#39;, token=token)
     elif &#34;PMC_LLAMA&#34; in checkpoint:
         tokenizer = transformers.LlamaTokenizer.from_pretrained(
-            &#34;chaoyi-wu/PMC_LLAMA_7B&#34;, padding_side=&#39;left&#39;, token=os.environ[&#39;HF_TOKEN&#39;])
+            &#34;chaoyi-wu/PMC_LLAMA_7B&#34;, padding_side=&#39;left&#39;, token=token)
     else:
-        # , use_fast=True)
         tokenizer = AutoTokenizer.from_pretrained(
-            checkpoint, padding_side=&#39;left&#39;, use_fast=True, token=os.environ[&#39;HF_TOKEN&#39;])
+            checkpoint, padding_side=&#39;left&#39;, use_fast=True, token=token)
 
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
     return tokenizer</code></pre>
 </details>
 <div class="desc"></div>
+</dd>
+<dt id="imodelsx.llm.parse_checkpoint"><code class="name flex">
+<span>def <span class="ident">parse_checkpoint</span></span>(<span>checkpoint: str, provider: str | None = None) ‑> Tuple[str, str]</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def parse_checkpoint(checkpoint: str, provider: Optional[str] = None) -&gt; Tuple[str, str]:
+    &#34;&#34;&#34;Split a checkpoint into (provider, model), inferring the provider if needed&#34;&#34;&#34;
+    if provider is None and &#39;:&#39; in checkpoint:
+        prefix, model = checkpoint.split(&#39;:&#39;, 1)
+        if prefix in PROVIDERS:
+            provider, checkpoint = prefix, model
+    if provider is None:
+        if checkpoint.startswith(OPENAI_PREFIXES):
+            provider = &#39;openai&#39; if get_api_key(&#39;openai&#39;) else &#39;azure&#39;
+        elif checkpoint.startswith(&#39;claude&#39;):
+            provider = &#39;anthropic&#39; if get_api_key(&#39;anthropic&#39;) else &#39;claude-code&#39;
+        else:
+            provider = &#39;hf&#39;
+    if provider not in PROVIDERS:
+        raise ValueError(
+            f&#39;Unknown provider {provider}, must be one of {list(PROVIDERS)}&#39;)
+    return provider, checkpoint</code></pre>
+</details>
+<div class="desc"><p>Split a checkpoint into (provider, model), inferring the provider if needed</p></div>
 </dd>
 <dt id="imodelsx.llm.repeatedly_call_with_delay"><code class="name flex">
 <span>def <span class="ident">repeatedly_call_with_delay</span></span>(<span>llm_call)</span>
@@ -170,18 +303,16 @@ el.replaceWith(d);
         while response is None:
             try:
                 response = llm_call(*args, **kwargs)
-
-                # fix for when this function was returning response rather than string
-                # if response is not None and not isinstance(response, str):
-                # response = response[&#34;choices&#34;][0][&#34;message&#34;][&#34;content&#34;]
+            except NON_RETRYABLE_ERRORS:
+                raise
             except Exception as e:
-                e = str(e)
-                print(e)
-                if &#34;does not exist&#34; in e:
+                e_str = str(e)
+                print(e_str)
+                if &#34;does not exist&#34; in e_str:
                     return None
-                elif &#34;maximum context length&#34; in e:
+                elif &#34;maximum context length&#34; in e_str:
                     return None
-                elif &#39;content management policy&#39; in e:
+                elif &#39;content management policy&#39; in e_str:
                     return None
                 if delay is None:
                     raise e
@@ -200,7 +331,7 @@ el.replaceWith(d);
 <dl>
 <dt id="imodelsx.llm.LLMEmbs"><code class="flex name class">
 <span>class <span class="ident">LLMEmbs</span></span>
-<span>(</span><span>checkpoint)</span>
+<span>(</span><span>checkpoint, token=None)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -208,12 +339,14 @@ el.replaceWith(d);
 <span>Expand source code</span>
 </summary>
 <pre><code class="python">class LLMEmbs:
-    def __init__(self, checkpoint):
-        self.tokenizer_ = load_tokenizer(checkpoint)
+    def __init__(self, checkpoint, token=None):
+        self.tokenizer_ = load_tokenizer(checkpoint, token=token)
         self.model_ = AutoModel.from_pretrained(
             checkpoint, output_hidden_states=True,
             device_map=&#34;auto&#34;,
-            torch_dtype=torch.float16,)
+            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+            token=token or os.environ.get(&#39;HF_TOKEN&#39;),
+        )
 
     def __call__(self, texts: List[str], layer_idx: int = 18, batch_size=16):
         &#39;&#39;&#39;Returns embeddings
@@ -235,32 +368,137 @@ el.replaceWith(d);
 </details>
 <div class="desc"></div>
 </dd>
-<dt id="imodelsx.llm.LLM_Chat"><code class="flex name class">
-<span>class <span class="ident">LLM_Chat</span></span>
-<span>(</span><span>checkpoint, seed=1, role=None, CACHE_DIR='/home/chansingh/.CACHE_LLM')</span>
+<dt id="imodelsx.llm.LLM_Anthropic"><code class="flex name class">
+<span>class <span class="ident">LLM_Anthropic</span></span>
+<span>(</span><span>checkpoint,<br>seed=1,<br>role=None,<br>CACHE_DIR='/home/chandan.singh/.CACHE_LLM',<br>api_key=None,<br>provider=None,<br>**kwargs)</span>
 </code></dt>
 <dd>
 <details class="source">
 <summary>
 <span>Expand source code</span>
 </summary>
-<pre><code class="python">class LLM_Chat:
-    &#34;&#34;&#34;Chat models take a different format: https://platform.openai.com/docs/guides/chat/introduction&#34;&#34;&#34;
+<pre><code class="python">class LLM_Anthropic(LLM_ChatBase):
+    &#34;&#34;&#34;Claude models through the Anthropic API (pip install anthropic).
+    The key comes from api_key / ANTHROPIC_API_KEY / ~/.ANTHROPIC_API_KEY
+    (the SDK also picks up ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile).
 
-    def __init__(self, checkpoint, seed=1, role=None, CACHE_DIR=LLM_CONFIG[&#34;CACHE_DIR&#34;]):
-        self.cache_dir = join(
-            CACHE_DIR, &#34;cache_openai&#34;, f&#39;{checkpoint.replace(&#34;/&#34;, &#34;_&#34;)}___{seed}&#39;
+    Note: current Claude models reject non-default sampling params, so temperature and
+    frequency_penalty are not sent. They also think before answering, so max_tokens is
+    raised to at least MIN_MAX_TOKENS to leave room for the answer.
+    &#34;&#34;&#34;
+    provider = &#39;anthropic&#39;
+    MIN_MAX_TOKENS = 1024
+
+    def __init__(self, checkpoint, seed=1, role=None, CACHE_DIR=LLM_CONFIG[&#34;CACHE_DIR&#34;],
+                 api_key=None, provider=None, **kwargs):
+        super().__init__(checkpoint, seed, role, CACHE_DIR, api_key, provider, **kwargs)
+        import anthropic
+        self.client = anthropic.Anthropic(api_key=self.api_key) if self.api_key \
+            else anthropic.Anthropic()
+
+    def _generate(self, messages, max_completion_tokens, stop, functions, return_str,
+                  temperature, frequency_penalty, reasoning_effort):
+        system = &#39;\n\n&#39;.join(m[&#39;content&#39;]
+                             for m in messages if m[&#39;role&#39;] == &#39;system&#39;)
+        kwargs = dict(
+            model=self.checkpoint,
+            max_tokens=max(max_completion_tokens, self.MIN_MAX_TOKENS),
+            messages=[m for m in messages if m[&#39;role&#39;] != &#39;system&#39;],
         )
-        self.checkpoint = checkpoint
-        self.role = role
-        from openai import AzureOpenAI
-        from azure.identity import ChainedTokenCredential, AzureCliCredential, ManagedIdentityCredential, get_bearer_token_provider
-        self.reasoning_effort_fixed = False
+        if system:
+            kwargs[&#39;system&#39;] = system
+        if stop is not None:
+            kwargs[&#39;stop_sequences&#39;] = [stop] if isinstance(stop, str) else list(stop)
+        if reasoning_effort is not None:
+            kwargs[&#39;output_config&#39;] = {&#39;effort&#39;: reasoning_effort}
+        response = self.client.messages.create(**kwargs)
+        if return_str:
+            return &#39;&#39;.join(b.text for b in response.content if b.type == &#39;text&#39;)
+        return response</code></pre>
+</details>
+<div class="desc"><p>Claude models through the Anthropic API (pip install anthropic).
+The key comes from api_key / ANTHROPIC_API_KEY / ~/.ANTHROPIC_API_KEY
+(the SDK also picks up ANTHROPIC_AUTH_TOKEN or an <code>ant auth login</code> profile).</p>
+<p>Note: current Claude models reject non-default sampling params, so temperature and
+frequency_penalty are not sent. They also think before answering, so max_tokens is
+raised to at least MIN_MAX_TOKENS to leave room for the answer.</p></div>
+<h3>Ancestors</h3>
+<ul class="hlist">
+<li><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></li>
+</ul>
+<h3>Class variables</h3>
+<dl>
+<dt id="imodelsx.llm.LLM_Anthropic.MIN_MAX_TOKENS"><code class="name">var <span class="ident">MIN_MAX_TOKENS</span></code></dt>
+<dd>
+<div class="desc"><p>The type of the None singleton.</p></div>
+</dd>
+</dl>
+<h3>Inherited members</h3>
+<ul class="hlist">
+<li><code><b><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></b></code>:
+<ul class="hlist">
+<li><code><a title="imodelsx.llm.LLM_ChatBase.provider" href="#imodelsx.llm.LLM_ChatBase.provider">provider</a></code></li>
+<li><code><a title="imodelsx.llm.LLM_ChatBase.supports_stop" href="#imodelsx.llm.LLM_ChatBase.supports_stop">supports_stop</a></code></li>
+</ul>
+</li>
+</ul>
+</dd>
+<dt id="imodelsx.llm.LLM_Chat"><code class="flex name class">
+<span>class <span class="ident">LLM_Chat</span></span>
+<span>(</span><span>checkpoint,<br>seed=1,<br>role=None,<br>CACHE_DIR='/home/chandan.singh/.CACHE_LLM',<br>api_key=None,<br>provider=None,<br>**kwargs)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">class LLM_Chat(LLM_ChatBase):
+    &#34;&#34;&#34;OpenAI / Azure OpenAI chat models: https://platform.openai.com/docs/guides/chat/introduction
+
+    provider=&#39;openai&#39; uses the OpenAI API with OPENAI_API_KEY (OPENAI_BASE_URL is respected,
+    so any OpenAI-compatible server works too).
+    provider=&#39;azure&#39; uses AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_API_KEY if set,
+    otherwise falls back to Azure CLI / managed identity credentials.
+    &#34;&#34;&#34;
+    provider = &#39;openai&#39;
+
+    def __init__(self, checkpoint, seed=1, role=None, CACHE_DIR=LLM_CONFIG[&#34;CACHE_DIR&#34;],
+                 api_key=None, provider=None, **kwargs):
+        if provider is None:
+            provider = &#39;openai&#39; if get_api_key(&#39;openai&#39;, api_key) else &#39;azure&#39;
+        super().__init__(checkpoint, seed, role, CACHE_DIR, api_key, provider, **kwargs)
+
+        # gpt-5 checkpoints can fix the reasoning effort with a suffix, e.g. gpt-5-mini-low
+        if &#39;gpt-5&#39; in checkpoint:
+            for suffix in [&#39;-low&#39;, &#39;-medium&#39;, &#39;-high&#39;, &#39;-none&#39;, &#39;-minimal&#39;]:
+                if self.checkpoint.endswith(suffix):
+                    self.checkpoint = self.checkpoint[:-len(suffix)]
+                    self.reasoning_effort = suffix[1:]
+                    self.reasoning_effort_fixed = True
+
+        if self.provider == &#39;openai&#39;:
+            from openai import OpenAI
+            self.client = OpenAI(api_key=self.api_key)
+        elif os.environ.get(&#39;AZURE_OPENAI_ENDPOINT&#39;) and self.api_key:
+            from openai import AzureOpenAI
+            self.client = AzureOpenAI(
+                api_key=self.api_key,
+                azure_endpoint=os.environ[&#39;AZURE_OPENAI_ENDPOINT&#39;],
+                api_version=os.environ.get(
+                    &#39;OPENAI_API_VERSION&#39;, &#39;2025-01-01-preview&#39;),
+            )
+        else:
+            self._init_azure_identity_client(checkpoint)
+
+    def _init_azure_identity_client(self, checkpoint):
+        &#34;&#34;&#34;Legacy setup: Azure endpoints authenticated with Azure CLI / managed identity&#34;&#34;&#34;
         try:
+            from openai import AzureOpenAI
+            from azure.identity import ChainedTokenCredential, AzureCliCredential, ManagedIdentityCredential, get_bearer_token_provider
             client_id = os.environ.get(&#34;AZURE_CLIENT_ID&#34;)
             scope = &#34;https://cognitiveservices.azure.com/.default&#34;
             credential = get_bearer_token_provider(ChainedTokenCredential(
-                AzureCliCredential(), # first check local
+                AzureCliCredential(),  # first check local
                 ManagedIdentityCredential(client_id=client_id)
             ), scope)
             if &#39;audio&#39; in checkpoint:
@@ -277,13 +515,6 @@ el.replaceWith(d);
                     azure_endpoint=&#34;https://dl-openai-3.openai.azure.com/&#34;,
                     azure_ad_token_provider=credential
                 )
-                suffixes = [&#39;-low&#39;, &#39;-medium&#39;, &#39;-high&#39;, &#39;-none&#39;]
-                for suffix in suffixes:
-                    if self.checkpoint.endswith(suffix):
-                        self.checkpoint = self.checkpoint.replace(
-                            suffix, &#39;&#39;)
-                        self.reasoning_effort = suffix.replace(&#39;-&#39;, &#39;&#39;)
-                        self.reasoning_effort_fixed = True
             else:
                 self.client = AzureOpenAI(
                     api_version=&#34;2025-01-01-preview&#34;,
@@ -292,13 +523,95 @@ el.replaceWith(d);
                 )
         except Exception as e:
             print(&#39;failed to create client&#39;, e)
-            print(&#39;You may need to edit this call in order to supply your own OpenAI / AzureOpenAI key and authentication.&#39;)
+            print(&#39;Set OPENAI_API_KEY (or AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_API_KEY) to use OpenAI models.&#39;)
             traceback.print_exc()
 
-    @repeatedly_call_with_delay
+    def _generate(self, messages, max_completion_tokens, stop, functions, return_str,
+                  temperature, frequency_penalty, reasoning_effort):
+        kwargs = dict(
+            model=self.checkpoint,
+            messages=messages,
+            max_completion_tokens=max_completion_tokens,
+            temperature=temperature,
+            top_p=1,
+            frequency_penalty=frequency_penalty,  # maximum is 2
+            presence_penalty=0,
+            stop=stop,
+        )
+        if functions is not None:
+            kwargs[&#34;functions&#34;] = functions
+        if self.checkpoint.startswith(&#39;o&#39;) or self.checkpoint.startswith(&#39;gpt-5&#39;):
+            # reasoning models don&#39;t support sampling params
+            del kwargs[&#39;temperature&#39;]
+            del kwargs[&#39;frequency_penalty&#39;]
+            del kwargs[&#39;top_p&#39;]
+        if &#39;gpt-5&#39; in self.checkpoint:
+            kwargs[&#39;reasoning_effort&#39;] = reasoning_effort or &#39;high&#39;
+
+        response = self.client.chat.completions.create(**kwargs)
+        if return_str:
+            response = response.choices[0].message.content
+        return response</code></pre>
+</details>
+<div class="desc"><p>OpenAI / Azure OpenAI chat models: <a href="https://platform.openai.com/docs/guides/chat/introduction">https://platform.openai.com/docs/guides/chat/introduction</a></p>
+<p>provider='openai' uses the OpenAI API with OPENAI_API_KEY (OPENAI_BASE_URL is respected,
+so any OpenAI-compatible server works too).
+provider='azure' uses AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_API_KEY if set,
+otherwise falls back to Azure CLI / managed identity credentials.</p></div>
+<h3>Ancestors</h3>
+<ul class="hlist">
+<li><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></li>
+</ul>
+<h3>Subclasses</h3>
+<ul class="hlist">
+<li><a title="imodelsx.llm.LLM_Chat_Audio" href="#imodelsx.llm.LLM_Chat_Audio">LLM_Chat_Audio</a></li>
+</ul>
+<h3>Inherited members</h3>
+<ul class="hlist">
+<li><code><b><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></b></code>:
+<ul class="hlist">
+<li><code><a title="imodelsx.llm.LLM_ChatBase.provider" href="#imodelsx.llm.LLM_ChatBase.provider">provider</a></code></li>
+<li><code><a title="imodelsx.llm.LLM_ChatBase.supports_stop" href="#imodelsx.llm.LLM_ChatBase.supports_stop">supports_stop</a></code></li>
+</ul>
+</li>
+</ul>
+</dd>
+<dt id="imodelsx.llm.LLM_ChatBase"><code class="flex name class">
+<span>class <span class="ident">LLM_ChatBase</span></span>
+<span>(</span><span>checkpoint,<br>seed=1,<br>role=None,<br>CACHE_DIR='/home/chandan.singh/.CACHE_LLM',<br>api_key=None,<br>provider=None,<br>num_threads=8)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">class LLM_ChatBase:
+    &#34;&#34;&#34;Shared logic for chat-style API / CLI models: prompt formatting, caching, retries, and batching.
+    Subclasses implement _generate.
+    &#34;&#34;&#34;
+    provider = None
+    # whether the provider applies stop sequences itself (otherwise they are applied posthoc)
+    supports_stop = True
+
+    def __init__(self, checkpoint, seed=1, role=None, CACHE_DIR=LLM_CONFIG[&#34;CACHE_DIR&#34;],
+                 api_key=None, provider=None, num_threads=8):
+        if provider is not None:
+            self.provider = provider
+        cache_subdir = &#39;cache_openai&#39; if self.provider in [&#39;openai&#39;, &#39;azure&#39;] \
+            else f&#39;cache_{self.provider}&#39;
+        self.cache_dir = join(
+            CACHE_DIR, cache_subdir, f&#39;{checkpoint.replace(&#34;/&#34;, &#34;_&#34;)}___{seed}&#39;
+        ) if CACHE_DIR is not None else None
+        self.checkpoint = checkpoint
+        self.role = role
+        self.api_key = get_api_key(self.provider, api_key)
+        self.num_threads = num_threads
+        self.reasoning_effort = None
+        self.reasoning_effort_fixed = False
+
     def __call__(
         self,
-        prompts_list: List[Dict[str, str]],
+        prompts_list: Union[str, List[str], List[Dict[str, str]]],
         max_completion_tokens=250,
         stop=None,
         functions: List[Dict] = None,
@@ -308,25 +621,49 @@ el.replaceWith(d);
         frequency_penalty=0.25,
         use_cache=True,
         return_false_if_not_cached=False,
-        reasoning_effort=&#39;high&#39;,
+        reasoning_effort=None,
         seed=1,
+        max_new_tokens=None,
+        do_sample=False,
+        batch_size=None,
+        num_threads=None,
     ):
         &#34;&#34;&#34;
-        prompts_list: list of dicts, each dict has keys &#39;role&#39; and &#39;content&#39;
-            Example: [
-                {&#34;role&#34;: &#34;system&#34;, &#34;content&#34;: &#34;You are a helpful assistant.&#34;},
-                {&#34;role&#34;: &#34;user&#34;, &#34;content&#34;: &#34;Who won the world series in 2020?&#34;},
-                {&#34;role&#34;: &#34;assistant&#34;,
-                    &#34;content&#34;: &#34;The Los Angeles Dodgers won the World Series in 2020.&#34;},
-                {&#34;role&#34;: &#34;user&#34;, &#34;content&#34;: &#34;Where was it played?&#34;}
-            ]
         prompts_list: str
-            Alternatively, string which gets formatted into basic prompts_list:
-            messages = [
-                {&#34;role&#34;: &#34;system&#34;, &#34;content&#34;: &#34;You are a helpful assistant.&#34;},
+            A prompt, which gets formatted into basic messages:
+            [
+                {&#34;role&#34;: &#34;system&#34;, &#34;content&#34;: role or &#34;You are a helpful assistant.&#34;},
                 {&#34;role&#34;: &#34;user&#34;, &#34;content&#34;: &lt;&lt;&lt;&lt;&lt;prompts_list&gt;&gt;&gt;&gt;},
             ]
+        prompts_list: List[Dict[str, str]]
+            A list of chat messages, each dict has keys &#39;role&#39; and &#39;content&#39;
+        prompts_list: List[str]
+            A batch of prompts, called in parallel with num_threads threads (returns a list)
+        max_new_tokens, do_sample, batch_size
+            Accepted for compatibility with LLM_HF (max_new_tokens overrides max_completion_tokens,
+            do_sample sets temperature=1 if temperature is 0, batch_size is ignored)
         &#34;&#34;&#34;
+        if max_new_tokens is not None:
+            max_completion_tokens = max_new_tokens
+        if do_sample and temperature == 0:
+            temperature = 1
+        kwargs = dict(
+            max_completion_tokens=max_completion_tokens, stop=stop, functions=functions,
+            return_str=return_str, verbose=verbose, temperature=temperature,
+            frequency_penalty=frequency_penalty, use_cache=use_cache,
+            return_false_if_not_cached=return_false_if_not_cached,
+            reasoning_effort=reasoning_effort, seed=seed,
+        )
+        if isinstance(prompts_list, (list, tuple, np.ndarray)) and len(prompts_list) &gt; 0 \
+                and all(isinstance(p, str) for p in prompts_list):
+            with ThreadPoolExecutor(num_threads or self.num_threads) as executor:
+                return list(executor.map(lambda p: self._call_single(p, **kwargs), prompts_list))
+        return self._call_single(prompts_list, **kwargs)
+
+    @repeatedly_call_with_delay
+    def _call_single(self, prompts_list, max_completion_tokens, stop, functions, return_str,
+                     verbose, temperature, frequency_penalty, use_cache,
+                     return_false_if_not_cached, reasoning_effort, seed):
         if isinstance(prompts_list, str):
             role = self.role
             if role is None:
@@ -335,101 +672,97 @@ el.replaceWith(d);
                 {&#34;role&#34;: &#34;system&#34;, &#34;content&#34;: role},
                 {&#34;role&#34;: &#34;user&#34;, &#34;content&#34;: prompts_list},
             ]
-
         assert isinstance(prompts_list, list), prompts_list
-        # breakpoint()
+
         if self.reasoning_effort_fixed:
-            if reasoning_effort != self.reasoning_effort and reasoning_effort != &#39;high&#39;:
+            if reasoning_effort not in [None, &#39;high&#39;, self.reasoning_effort]:
                 raise ValueError(
                     f&#34;reasoning_effort is fixed to {self.reasoning_effort} for this model!&#34;)
             reasoning_effort = self.reasoning_effort
 
-        # cache
-        os.makedirs(self.cache_dir, exist_ok=True)
-        prompts_list_dict = {
-            str(i): sorted(v.items()) for i, v in enumerate(prompts_list)
-        }
-        prompts_list_dict[&#34;checkpoint&#34;] = self.checkpoint
-        prompts_list_dict[&#34;temperature&#34;] = temperature
-        prompts_list_dict[&#34;functions&#34;] = functions
-        prompts_list_dict[&#34;max_completion_tokens&#34;] = max_completion_tokens
-        if not seed == 1:
-            prompts_list_dict[&#34;seed&#34;] = seed
-        if not reasoning_effort == &#39;high&#39;:
-            prompts_list_dict[&#39;reasoning_effort&#39;] = reasoning_effort
-        
-        dict_as_str = json.dumps(prompts_list_dict, sort_keys=True)
-        hash_str = hashlib.sha256(dict_as_str.encode()).hexdigest()
-        cache_file = join(
-            self.cache_dir,
-            f&#34;chat__{hash_str}.pkl&#34;,
-        )
-        if os.path.exists(cache_file) and use_cache:
+        # cache (key is kept identical to earlier versions so old caches stay valid)
+        use_cache = use_cache and self.cache_dir is not None
+        cache_file = None
+        if use_cache:
+            os.makedirs(self.cache_dir, exist_ok=True)
+            prompts_list_dict = {
+                str(i): sorted(v.items()) for i, v in enumerate(prompts_list)
+            }
+            prompts_list_dict[&#34;checkpoint&#34;] = self.checkpoint
+            prompts_list_dict[&#34;temperature&#34;] = temperature
+            prompts_list_dict[&#34;functions&#34;] = functions
+            prompts_list_dict[&#34;max_completion_tokens&#34;] = max_completion_tokens
+            if not seed == 1:
+                prompts_list_dict[&#34;seed&#34;] = seed
+            if reasoning_effort not in [None, &#39;high&#39;]:
+                prompts_list_dict[&#39;reasoning_effort&#39;] = reasoning_effort
+            if stop is not None and not self.supports_stop:
+                prompts_list_dict[&#39;stop&#39;] = stop
+            dict_as_str = json.dumps(prompts_list_dict, sort_keys=True)
+            hash_str = hashlib.sha256(dict_as_str.encode()).hexdigest()
+            cache_file = join(self.cache_dir, f&#34;chat__{hash_str}.pkl&#34;)
+            if os.path.exists(cache_file):
+                if verbose:
+                    print(&#34;cached!&#34;)
+                response = pkl.load(open(cache_file, &#34;rb&#34;))
+                if response is not None:
+                    return response
             if verbose:
-                print(&#34;cached!&#34;)
-                # print(cache_file)
-            # print(cache_file)
-            response = pkl.load(open(cache_file, &#34;rb&#34;))
-            if response is not None:
-                return response
-        if verbose:
-            print(&#34;not cached&#34;)
+                print(&#34;not cached&#34;)
 
         if return_false_if_not_cached:
             return False
 
-        kwargs = dict(
-            model=self.checkpoint,
-            messages=prompts_list,
+        response = self._generate(
+            prompts_list,
             max_completion_tokens=max_completion_tokens,
-            temperature=temperature,
-            top_p=1,
-            frequency_penalty=frequency_penalty,  # maximum is 2
-            presence_penalty=0,
             stop=stop,
+            functions=functions,
+            return_str=return_str,
+            temperature=temperature,
+            frequency_penalty=frequency_penalty,
             reasoning_effort=reasoning_effort,
-            # logprobs=True,
-            # stop=[&#34;101&#34;]
         )
-        # print(&#39;kwargs&#39;, kwargs)
-        if functions is not None:
-            kwargs[&#34;functions&#34;] = functions
-        if self.checkpoint.startswith(&#39;o&#39;) or self.checkpoint.startswith(&#39;gpt-5&#39;):
-            del kwargs[&#39;temperature&#39;]  # o3 and o4 don&#39;t support temperature
-            del kwargs[&#39;frequency_penalty&#39;]
-            del kwargs[&#39;top_p&#39;]
-        
-        if not &#39;gpt-5&#39; in self.checkpoint:
-            del kwargs[&#39;reasoning_effort&#39;]
+        if return_str and not self.supports_stop:
+            response = _truncate_at_stop(response, stop)
 
-
-        response = self.client.chat.completions.create(
-            **kwargs,
-        )
-
-        if return_str:
-            response = response.choices[0].message.content
-
-        if response is not None:
-            # print(&#39;resp&#39;, response, &#39;cache_file&#39;, cache_file)
+        if response is not None and use_cache:
             try:
-                # print(cache_file, &#39;cached!&#39;)
                 pkl.dump(response, open(cache_file, &#34;wb&#34;))
             except:
                 print(&#39;failed to save cache!&#39;, cache_file)
                 traceback.print_exc()
+        return response
 
-        return response</code></pre>
+    def _generate(self, messages, max_completion_tokens, stop, functions, return_str,
+                  temperature, frequency_penalty, reasoning_effort):
+        raise NotImplementedError</code></pre>
 </details>
-<div class="desc"><p>Chat models take a different format: <a href="https://platform.openai.com/docs/guides/chat/introduction">https://platform.openai.com/docs/guides/chat/introduction</a></p></div>
+<div class="desc"><p>Shared logic for chat-style API / CLI models: prompt formatting, caching, retries, and batching.
+Subclasses implement _generate.</p></div>
 <h3>Subclasses</h3>
 <ul class="hlist">
-<li><a title="imodelsx.llm.LLM_Chat_Audio" href="#imodelsx.llm.LLM_Chat_Audio">LLM_Chat_Audio</a></li>
+<li><a title="imodelsx.llm.LLM_Anthropic" href="#imodelsx.llm.LLM_Anthropic">LLM_Anthropic</a></li>
+<li><a title="imodelsx.llm.LLM_Chat" href="#imodelsx.llm.LLM_Chat">LLM_Chat</a></li>
+<li><a title="imodelsx.llm.LLM_ClaudeCode" href="#imodelsx.llm.LLM_ClaudeCode">LLM_ClaudeCode</a></li>
+<li><a title="imodelsx.llm.LLM_Codex" href="#imodelsx.llm.LLM_Codex">LLM_Codex</a></li>
+<li><a title="imodelsx.llm.LLM_HF_API" href="#imodelsx.llm.LLM_HF_API">LLM_HF_API</a></li>
 </ul>
+<h3>Class variables</h3>
+<dl>
+<dt id="imodelsx.llm.LLM_ChatBase.provider"><code class="name">var <span class="ident">provider</span></code></dt>
+<dd>
+<div class="desc"><p>The type of the None singleton.</p></div>
+</dd>
+<dt id="imodelsx.llm.LLM_ChatBase.supports_stop"><code class="name">var <span class="ident">supports_stop</span></code></dt>
+<dd>
+<div class="desc"><p>The type of the None singleton.</p></div>
+</dd>
+</dl>
 </dd>
 <dt id="imodelsx.llm.LLM_Chat_Audio"><code class="flex name class">
 <span>class <span class="ident">LLM_Chat_Audio</span></span>
-<span>(</span><span>checkpoint, seed=1, role=None, CACHE_DIR='/home/chansingh/.CACHE_LLM')</span>
+<span>(</span><span>checkpoint,<br>seed=1,<br>role=None,<br>CACHE_DIR='/home/chandan.singh/.CACHE_LLM',<br>api_key=None,<br>provider=None,<br>**kwargs)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -447,15 +780,12 @@ el.replaceWith(d);
         use_cache=True,
         return_false_if_not_cached=False,
     ):
-
-        # breakpoint()
         prompts_list = [{
             &#34;role&#34;: &#34;user&#34;,
             &#34;content&#34;: [
                 {
                     &#34;type&#34;: &#34;text&#34;,
                     &#34;text&#34;: prompt_str,
-                    # &#34;text&#34;: &#39;What food is mentioned in the recording?&#39;,
                 },
                 {
                     &#34;type&#34;: &#34;input_audio&#34;,
@@ -481,8 +811,6 @@ el.replaceWith(d);
         if os.path.exists(cache_file) and use_cache:
             if verbose:
                 print(&#34;cached!&#34;)
-                # print(cache_file)
-            # print(cache_file)
             response = pkl.load(open(cache_file, &#34;rb&#34;))
             if response is not None:
                 return response
@@ -492,24 +820,18 @@ el.replaceWith(d);
         if return_false_if_not_cached:
             return False
 
-        kwargs = dict(
+        response = self.client.chat.completions.create(
             model=self.checkpoint,
             messages=prompts_list,
-            # temperature=0,
-        )
-        response = self.client.chat.completions.create(
             modalities=[&#34;text&#34;, &#34;audio&#34;],
             audio={&#34;voice&#34;: &#34;alloy&#34;, &#34;format&#34;: &#34;wav&#34;},
-            **kwargs,
         )
 
         if return_str:
             response = response.choices[0].message.audio.transcript
 
         if response is not None:
-            # print(&#39;resp&#39;, response, &#39;cache_file&#39;, cache_file)
             try:
-                # print(cache_file, &#39;cached!&#39;)
                 pkl.dump(response, open(cache_file, &#34;wb&#34;))
             except:
                 print(&#39;failed to save cache!&#39;, cache_file)
@@ -517,15 +839,174 @@ el.replaceWith(d);
 
         return response</code></pre>
 </details>
-<div class="desc"><p>Chat models take a different format: <a href="https://platform.openai.com/docs/guides/chat/introduction">https://platform.openai.com/docs/guides/chat/introduction</a></p></div>
+<div class="desc"><p>OpenAI / Azure OpenAI chat models: <a href="https://platform.openai.com/docs/guides/chat/introduction">https://platform.openai.com/docs/guides/chat/introduction</a></p>
+<p>provider='openai' uses the OpenAI API with OPENAI_API_KEY (OPENAI_BASE_URL is respected,
+so any OpenAI-compatible server works too).
+provider='azure' uses AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_API_KEY if set,
+otherwise falls back to Azure CLI / managed identity credentials.</p></div>
 <h3>Ancestors</h3>
 <ul class="hlist">
 <li><a title="imodelsx.llm.LLM_Chat" href="#imodelsx.llm.LLM_Chat">LLM_Chat</a></li>
+<li><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></li>
+</ul>
+<h3>Inherited members</h3>
+<ul class="hlist">
+<li><code><b><a title="imodelsx.llm.LLM_Chat" href="#imodelsx.llm.LLM_Chat">LLM_Chat</a></b></code>:
+<ul class="hlist">
+<li><code><a title="imodelsx.llm.LLM_Chat.provider" href="#imodelsx.llm.LLM_ChatBase.provider">provider</a></code></li>
+<li><code><a title="imodelsx.llm.LLM_Chat.supports_stop" href="#imodelsx.llm.LLM_ChatBase.supports_stop">supports_stop</a></code></li>
+</ul>
+</li>
+</ul>
+</dd>
+<dt id="imodelsx.llm.LLM_ClaudeCode"><code class="flex name class">
+<span>class <span class="ident">LLM_ClaudeCode</span></span>
+<span>(</span><span>checkpoint,<br>seed=1,<br>role=None,<br>CACHE_DIR='/home/chandan.singh/.CACHE_LLM',<br>api_key=None,<br>provider=None,<br>cli_path='claude',<br>timeout=600,<br>**kwargs)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">class LLM_ClaudeCode(LLM_ChatBase):
+    &#34;&#34;&#34;Claude through the Claude Code CLI (`claude -p`), using your existing Claude Code login
+    (no API key needed). Install: https://code.claude.com, then run `claude` once to log in.
+
+    checkpoint is passed to `claude --model`, e.g. &#39;haiku&#39;, &#39;sonnet&#39;, &#39;opus&#39;, or a full id like &#39;claude-haiku-5-5&#39;.
+    The CLI runs with all tools, settings, and MCP servers disabled, so it acts as a plain text model.
+    It has no max-token, temperature, or stop controls (stop is applied posthoc).
+    &#34;&#34;&#34;
+    provider = &#39;claude-code&#39;
+    supports_stop = False
+
+    def __init__(self, checkpoint, seed=1, role=None, CACHE_DIR=LLM_CONFIG[&#34;CACHE_DIR&#34;],
+                 api_key=None, provider=None, cli_path=&#39;claude&#39;, timeout=600, **kwargs):
+        super().__init__(checkpoint, seed, role, CACHE_DIR, api_key, provider, **kwargs)
+        self.cli_path = shutil.which(cli_path) or cli_path
+        self.timeout = timeout
+
+    def _generate(self, messages, max_completion_tokens, stop, functions, return_str,
+                  temperature, frequency_penalty, reasoning_effort):
+        system, prompt = _flatten_messages(messages)
+        cmd = [
+            self.cli_path, &#39;-p&#39;, &#39;--model&#39;, self.checkpoint, &#39;--output-format&#39;, &#39;json&#39;,
+            &#39;--tools&#39;, &#39;&#39;, &#39;--setting-sources&#39;, &#39;&#39;, &#39;--strict-mcp-config&#39;, &#39;--no-session-persistence&#39;,
+        ]
+        if system:
+            cmd += [&#39;--system-prompt&#39;, system]
+        if reasoning_effort is not None:
+            cmd += [&#39;--effort&#39;, reasoning_effort]
+        env = {k: v for k, v in os.environ.items()
+               if k not in _CLAUDE_SESSION_ENV_VARS}
+        if self.api_key:
+            env[&#39;ANTHROPIC_API_KEY&#39;] = self.api_key
+        proc = subprocess.run(
+            cmd, input=prompt, capture_output=True, text=True,
+            cwd=tempfile.gettempdir(), env=env, timeout=self.timeout,
+        )
+        try:
+            out = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            raise RuntimeError(
+                f&#39;claude CLI failed (exit {proc.returncode}): {proc.stderr or proc.stdout}&#39;)
+        if out.get(&#39;is_error&#39;) or proc.returncode != 0:
+            raise RuntimeError(f&#39;claude CLI error: {out.get(&#34;result&#34;, out)}&#39;)
+        return out[&#39;result&#39;] if return_str else out</code></pre>
+</details>
+<div class="desc"><p>Claude through the Claude Code CLI (<code>claude -p</code>), using your existing Claude Code login
+(no API key needed). Install: <a href="https://code.claude.com,">https://code.claude.com,</a> then run <code>claude</code> once to log in.</p>
+<p>checkpoint is passed to <code>claude --model</code>, e.g. 'haiku', 'sonnet', 'opus', or a full id like 'claude-haiku-5-5'.
+The CLI runs with all tools, settings, and MCP servers disabled, so it acts as a plain text model.
+It has no max-token, temperature, or stop controls (stop is applied posthoc).</p></div>
+<h3>Ancestors</h3>
+<ul class="hlist">
+<li><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></li>
+</ul>
+<h3>Inherited members</h3>
+<ul class="hlist">
+<li><code><b><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></b></code>:
+<ul class="hlist">
+<li><code><a title="imodelsx.llm.LLM_ChatBase.provider" href="#imodelsx.llm.LLM_ChatBase.provider">provider</a></code></li>
+<li><code><a title="imodelsx.llm.LLM_ChatBase.supports_stop" href="#imodelsx.llm.LLM_ChatBase.supports_stop">supports_stop</a></code></li>
+</ul>
+</li>
+</ul>
+</dd>
+<dt id="imodelsx.llm.LLM_Codex"><code class="flex name class">
+<span>class <span class="ident">LLM_Codex</span></span>
+<span>(</span><span>checkpoint,<br>seed=1,<br>role=None,<br>CACHE_DIR='/home/chandan.singh/.CACHE_LLM',<br>api_key=None,<br>provider=None,<br>cli_path='codex',<br>timeout=600,<br>**kwargs)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">class LLM_Codex(LLM_ChatBase):
+    &#34;&#34;&#34;OpenAI models through the Codex CLI (`codex exec`), using your existing Codex login
+    (ChatGPT account or OPENAI_API_KEY). Install: `npm i -g @openai/codex`, then `codex login`.
+
+    checkpoint is passed to `codex exec --model` (use &#39;default&#39; for the CLI&#39;s configured model).
+    The CLI runs in a read-only sandbox in an empty temp dir; it has no max-token,
+    temperature, or stop controls (stop is applied posthoc).
+    &#34;&#34;&#34;
+    provider = &#39;codex&#39;
+    supports_stop = False
+
+    def __init__(self, checkpoint, seed=1, role=None, CACHE_DIR=LLM_CONFIG[&#34;CACHE_DIR&#34;],
+                 api_key=None, provider=None, cli_path=&#39;codex&#39;, timeout=600, **kwargs):
+        super().__init__(checkpoint, seed, role, CACHE_DIR, api_key, provider, **kwargs)
+        self.cli_path = shutil.which(cli_path) or cli_path
+        self.timeout = timeout
+
+    def _generate(self, messages, max_completion_tokens, stop, functions, return_str,
+                  temperature, frequency_penalty, reasoning_effort):
+        system, prompt = _flatten_messages(messages)
+        if system:
+            prompt = f&#39;{system}\n\n{prompt}&#39;
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            out_file = join(tmp_dir, &#39;last_message.txt&#39;)
+            cmd = [self.cli_path, &#39;exec&#39;, &#39;--skip-git-repo-check&#39;, &#39;--sandbox&#39;, &#39;read-only&#39;,
+                   &#39;--cd&#39;, tmp_dir, &#39;--output-last-message&#39;, out_file]
+            if self.checkpoint and self.checkpoint != &#39;default&#39;:
+                cmd += [&#39;--model&#39;, self.checkpoint]
+            if reasoning_effort is not None:
+                cmd += [&#39;-c&#39;, f&#39;model_reasoning_effort=&#34;{reasoning_effort}&#34;&#39;]
+            cmd.append(&#39;-&#39;)  # read the prompt from stdin
+            env = dict(os.environ)
+            openai_key = get_api_key(&#39;openai&#39;, self.api_key)
+            if openai_key:
+                env[&#39;OPENAI_API_KEY&#39;] = openai_key
+            proc = subprocess.run(
+                cmd, input=prompt, capture_output=True, text=True,
+                cwd=tmp_dir, env=env, timeout=self.timeout,
+            )
+            if proc.returncode != 0 or not os.path.exists(out_file):
+                raise RuntimeError(
+                    f&#39;codex CLI failed (exit {proc.returncode}): {proc.stderr[-2000:]}&#39;)
+            return open(out_file).read().strip()</code></pre>
+</details>
+<div class="desc"><p>OpenAI models through the Codex CLI (<code>codex exec</code>), using your existing Codex login
+(ChatGPT account or OPENAI_API_KEY). Install: <code>npm i -g @openai/codex</code>, then <code>codex login</code>.</p>
+<p>checkpoint is passed to <code>codex exec --model</code> (use 'default' for the CLI's configured model).
+The CLI runs in a read-only sandbox in an empty temp dir; it has no max-token,
+temperature, or stop controls (stop is applied posthoc).</p></div>
+<h3>Ancestors</h3>
+<ul class="hlist">
+<li><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></li>
+</ul>
+<h3>Inherited members</h3>
+<ul class="hlist">
+<li><code><b><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></b></code>:
+<ul class="hlist">
+<li><code><a title="imodelsx.llm.LLM_ChatBase.provider" href="#imodelsx.llm.LLM_ChatBase.provider">provider</a></code></li>
+<li><code><a title="imodelsx.llm.LLM_ChatBase.supports_stop" href="#imodelsx.llm.LLM_ChatBase.supports_stop">supports_stop</a></code></li>
+</ul>
+</li>
 </ul>
 </dd>
 <dt id="imodelsx.llm.LLM_HF"><code class="flex name class">
 <span>class <span class="ident">LLM_HF</span></span>
-<span>(</span><span>checkpoint, seed, CACHE_DIR)</span>
+<span>(</span><span>checkpoint, seed, CACHE_DIR, token=None)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -533,9 +1014,9 @@ el.replaceWith(d);
 <span>Expand source code</span>
 </summary>
 <pre><code class="python">class LLM_HF:
-    def __init__(self, checkpoint, seed, CACHE_DIR):
-        self.tokenizer_ = load_tokenizer(checkpoint)
-        self.model_ = load_hf_model(checkpoint)
+    def __init__(self, checkpoint, seed, CACHE_DIR, token=None):
+        self.tokenizer_ = load_tokenizer(checkpoint, token=token)
+        self.model_ = load_hf_model(checkpoint, token=token)
         self.checkpoint = checkpoint
         if CACHE_DIR is not None:
             self.cache_dir = join(
@@ -558,7 +1039,7 @@ el.replaceWith(d);
         return_top_target_token_str: bool = False,
         batch_size=1,
     ) -&gt; Union[str, List[str]]:
-        &#34;&#34;&#34;Warning: stop is used posthoc but not during generation.
+        &#34;&#34;&#34;Warning: stop is applied posthoc, not during generation.
         Be careful, caching can take up a lot of memory....
 
         Example mistral-instruct prompt: &#34;&lt;s&gt;[INST]&#39;Input text: {example}\nQuestion: {question} Answer yes or no.[/INST]&#34;
@@ -598,8 +1079,6 @@ el.replaceWith(d);
                 if verbose:
                     print(&#34;not cached...&#34;)
 
-            # if stop is not None:
-            # raise ValueError(&#34;stop kwargs are not permitted.&#34;)
             inputs = self.tokenizer_(
                 prompt, return_tensors=&#34;pt&#34;,
                 return_attention_mask=True,
@@ -644,51 +1123,26 @@ el.replaceWith(d);
                         for prompt_num in range(len(prompt))
                     ]
                     return out_dict_list
-            else:
-                outputs = self.model_.generate(
-                    **inputs,
-                    max_new_tokens=max_new_tokens,
-                    do_sample=do_sample,
-                    pad_token_id=self.tokenizer_.pad_token_id,
-                )
-                # top_p=0.92,
-                # temperature=0,
-                # top_k=0
-            if input_is_str:
-                out_str = self.tokenizer_.decode(
-                    outputs[0], skip_special_tokens=True)
-                # print(&#39;out_str&#39;, out_str)
-                if &#39;mistral&#39; in self.checkpoint and &#39;Instruct&#39; in self.checkpoint:
-                    out_str = out_str[len(prompt) - 2:]
-                elif &#39;Meta-Llama-3&#39; in self.checkpoint and &#39;Instruct&#39; in self.checkpoint:
-                    out_str = out_str[len(prompt) - 145:]
-                else:
-                    out_str = out_str[len(prompt):]
 
-                if use_cache:
-                    pkl.dump(out_str, open(cache_file, &#34;wb&#34;))
-                return out_str
-            else:
-                out_strs = []
-                for i in range(outputs.shape[0]):
-                    out_tokens = outputs[i]
-                    out_str = self.tokenizer_.decode(
-                        out_tokens, skip_special_tokens=True)
-                    if &#39;Ministral&#39; in self.checkpoint and &#39;Instruct&#39; in self.checkpoint:
-                        out_str = out_str[len(prompt[i]) - 16:]
-                    elif &#39;Qwen&#39; in self.checkpoint:
-                        out_str = out_str[len(prompt[i]) - 34:]
-                    elif &#39;mistral&#39; in self.checkpoint and &#39;Instruct&#39; in self.checkpoint:
-                        out_str = out_str[len(prompt[i]) - 2:]
-                    elif &#39;Meta-Llama-3&#39; in self.checkpoint and &#39;Instruct&#39; in self.checkpoint:
-                        # print(&#39;here&#39;)
-                        out_str = out_str[len(prompt) + 187:]
-                    else:
-                        out_str = out_str[len(prompt[i]):]
-                    out_strs.append(out_str)
-                if use_cache:
-                    pkl.dump(out_strs, open(cache_file, &#34;wb&#34;))
-                return out_strs
+            outputs = self.model_.generate(
+                **inputs,
+                max_new_tokens=max_new_tokens,
+                do_sample=do_sample,
+                pad_token_id=self.tokenizer_.pad_token_id,
+            )
+            # decoder-only models return prompt + generation (prompts are left-padded to the same length)
+            if not getattr(self.model_.config, &#39;is_encoder_decoder&#39;, False):
+                outputs = outputs[:, inputs[&#39;input_ids&#39;].shape[1]:]
+            out_strs = [
+                _truncate_at_stop(self.tokenizer_.decode(
+                    out_tokens, skip_special_tokens=True), stop)
+                for out_tokens in outputs
+            ]
+            if input_is_str:
+                out_strs = out_strs[0]
+            if use_cache:
+                pkl.dump(out_strs, open(cache_file, &#34;wb&#34;))
+            return out_strs
 
     def _check_target_token_strs(self, target_token_strs, override_token_with_first_token_id=False):
         if isinstance(target_token_strs, str):
@@ -713,9 +1167,61 @@ el.replaceWith(d);
 </details>
 <div class="desc"></div>
 </dd>
+<dt id="imodelsx.llm.LLM_HF_API"><code class="flex name class">
+<span>class <span class="ident">LLM_HF_API</span></span>
+<span>(</span><span>checkpoint,<br>seed=1,<br>role=None,<br>CACHE_DIR='/home/chandan.singh/.CACHE_LLM',<br>api_key=None,<br>provider=None,<br>**kwargs)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">class LLM_HF_API(LLM_ChatBase):
+    &#34;&#34;&#34;Chat models served through huggingface inference providers (huggingface_hub.InferenceClient),
+    authenticated with HF_TOKEN. checkpoint is a hub model id, e.g. &#39;meta-llama/Llama-3.1-8B-Instruct&#39;
+    (append &#39;:&lt;provider&gt;&#39; to the model id to pick a specific inference provider).
+    &#34;&#34;&#34;
+    provider = &#39;hf-api&#39;
+
+    def __init__(self, checkpoint, seed=1, role=None, CACHE_DIR=LLM_CONFIG[&#34;CACHE_DIR&#34;],
+                 api_key=None, provider=None, **kwargs):
+        super().__init__(checkpoint, seed, role, CACHE_DIR, api_key, provider, **kwargs)
+        from huggingface_hub import InferenceClient
+        self.client = InferenceClient(token=self.api_key)
+
+    def _generate(self, messages, max_completion_tokens, stop, functions, return_str,
+                  temperature, frequency_penalty, reasoning_effort):
+        kwargs = dict(model=self.checkpoint, messages=messages,
+                      max_tokens=max_completion_tokens)
+        if temperature:
+            kwargs[&#39;temperature&#39;] = temperature
+        if stop is not None:
+            kwargs[&#39;stop&#39;] = [stop] if isinstance(stop, str) else list(stop)
+        response = self.client.chat_completion(**kwargs)
+        if return_str:
+            return response.choices[0].message.content
+        return response</code></pre>
+</details>
+<div class="desc"><p>Chat models served through huggingface inference providers (huggingface_hub.InferenceClient),
+authenticated with HF_TOKEN. checkpoint is a hub model id, e.g. 'meta-llama/Llama-3.1-8B-Instruct'
+(append ':<provider>' to the model id to pick a specific inference provider).</p></div>
+<h3>Ancestors</h3>
+<ul class="hlist">
+<li><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></li>
+</ul>
+<h3>Inherited members</h3>
+<ul class="hlist">
+<li><code><b><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></b></code>:
+<ul class="hlist">
+<li><code><a title="imodelsx.llm.LLM_ChatBase.provider" href="#imodelsx.llm.LLM_ChatBase.provider">provider</a></code></li>
+<li><code><a title="imodelsx.llm.LLM_ChatBase.supports_stop" href="#imodelsx.llm.LLM_ChatBase.supports_stop">supports_stop</a></code></li>
+</ul>
+</li>
+</ul>
+</dd>
 <dt id="imodelsx.llm.LLM_HF_Pipeline"><code class="flex name class">
 <span>class <span class="ident">LLM_HF_Pipeline</span></span>
-<span>(</span><span>checkpoint, CACHE_DIR)</span>
+<span>(</span><span>checkpoint, CACHE_DIR, token=None)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -723,19 +1229,16 @@ el.replaceWith(d);
 <span>Expand source code</span>
 </summary>
 <pre><code class="python">class LLM_HF_Pipeline:
-    def __init__(self, checkpoint, CACHE_DIR):
-
+    def __init__(self, checkpoint, CACHE_DIR, token=None):
         self.pipeline_ = transformers.pipeline(
             &#34;text-generation&#34;,
             model=checkpoint,
             model_kwargs={&#34;torch_dtype&#34;: torch.bfloat16},
-            # &#39;device_map&#39;: &#34;auto&#34;},
-            # model_kwargs={&#39;torch_dtype&#39;: torch.float16},
             device_map=&#34;auto&#34;,
+            token=token or os.environ.get(&#39;HF_TOKEN&#39;),
         )
         self.pipeline_.tokenizer.pad_token_id = self.pipeline_.tokenizer.eos_token_id
         self.pipeline_.tokenizer.padding_side = &#39;left&#39;
-        # self.pipeline_.model.generation_config.pad_token_id = self.pipeline_.tokenizer.pad_token_id
         self.cache_dir = CACHE_DIR
 
     def __call__(
@@ -771,42 +1274,19 @@ el.replaceWith(d);
             pad_token_id=self.pipeline_.tokenizer.pad_token_id,
             top_p=None,
             temperature=None,
+            return_full_text=False,
         )
-        # print(outputs)
         if isinstance(prompt, str):
-            texts = outputs[0][&#34;generated_text&#34;][len(prompt):]
+            texts = outputs[0][&#34;generated_text&#34;]
         else:
             texts = [outputs[i][0][&#39;generated_text&#39;]
-                     [len(prompt[i]):] for i in range(len(outputs))]
+                     for i in range(len(outputs))]
 
         if use_cache:
             pkl.dump(texts, open(cache_file, &#34;wb&#34;))
         return texts</code></pre>
 </details>
 <div class="desc"></div>
-</dd>
-<dt id="imodelsx.llm._LazyModule.__getattr__.<locals>.Placeholder"><code class="flex name class">
-<span>class <span class="ident">LlamaTokenizer</span></span>
-<span>(</span><span>*args, **kwargs)</span>
-</code></dt>
-<dd>
-<div class="desc"></div>
-<h3>Methods</h3>
-<dl>
-<dt id="imodelsx.llm._LazyModule.__getattr__.<locals>.Placeholder.call"><code class="name flex">
-<span>def <span class="ident">call</span></span>(<span>self, *args, **kwargs)</span>
-</code></dt>
-<dd>
-<details class="source">
-<summary>
-<span>Expand source code</span>
-</summary>
-<pre><code class="python">def call(self, *args, **kwargs):
-    pass</code></pre>
-</details>
-<div class="desc"></div>
-</dd>
-</dl>
 </dd>
 </dl>
 </section>
@@ -823,9 +1303,12 @@ el.replaceWith(d);
 </li>
 <li><h3><a href="#header-functions">Functions</a></h3>
 <ul class="">
+<li><code><a title="imodelsx.llm.get_api_key" href="#imodelsx.llm.get_api_key">get_api_key</a></code></li>
 <li><code><a title="imodelsx.llm.get_llm" href="#imodelsx.llm.get_llm">get_llm</a></code></li>
+<li><code><a title="imodelsx.llm.is_api_checkpoint" href="#imodelsx.llm.is_api_checkpoint">is_api_checkpoint</a></code></li>
 <li><code><a title="imodelsx.llm.load_hf_model" href="#imodelsx.llm.load_hf_model">load_hf_model</a></code></li>
 <li><code><a title="imodelsx.llm.load_tokenizer" href="#imodelsx.llm.load_tokenizer">load_tokenizer</a></code></li>
+<li><code><a title="imodelsx.llm.parse_checkpoint" href="#imodelsx.llm.parse_checkpoint">parse_checkpoint</a></code></li>
 <li><code><a title="imodelsx.llm.repeatedly_call_with_delay" href="#imodelsx.llm.repeatedly_call_with_delay">repeatedly_call_with_delay</a></code></li>
 </ul>
 </li>
@@ -835,22 +1318,38 @@ el.replaceWith(d);
 <h4><code><a title="imodelsx.llm.LLMEmbs" href="#imodelsx.llm.LLMEmbs">LLMEmbs</a></code></h4>
 </li>
 <li>
+<h4><code><a title="imodelsx.llm.LLM_Anthropic" href="#imodelsx.llm.LLM_Anthropic">LLM_Anthropic</a></code></h4>
+<ul class="">
+<li><code><a title="imodelsx.llm.LLM_Anthropic.MIN_MAX_TOKENS" href="#imodelsx.llm.LLM_Anthropic.MIN_MAX_TOKENS">MIN_MAX_TOKENS</a></code></li>
+</ul>
+</li>
+<li>
 <h4><code><a title="imodelsx.llm.LLM_Chat" href="#imodelsx.llm.LLM_Chat">LLM_Chat</a></code></h4>
+</li>
+<li>
+<h4><code><a title="imodelsx.llm.LLM_ChatBase" href="#imodelsx.llm.LLM_ChatBase">LLM_ChatBase</a></code></h4>
+<ul class="">
+<li><code><a title="imodelsx.llm.LLM_ChatBase.provider" href="#imodelsx.llm.LLM_ChatBase.provider">provider</a></code></li>
+<li><code><a title="imodelsx.llm.LLM_ChatBase.supports_stop" href="#imodelsx.llm.LLM_ChatBase.supports_stop">supports_stop</a></code></li>
+</ul>
 </li>
 <li>
 <h4><code><a title="imodelsx.llm.LLM_Chat_Audio" href="#imodelsx.llm.LLM_Chat_Audio">LLM_Chat_Audio</a></code></h4>
 </li>
 <li>
+<h4><code><a title="imodelsx.llm.LLM_ClaudeCode" href="#imodelsx.llm.LLM_ClaudeCode">LLM_ClaudeCode</a></code></h4>
+</li>
+<li>
+<h4><code><a title="imodelsx.llm.LLM_Codex" href="#imodelsx.llm.LLM_Codex">LLM_Codex</a></code></h4>
+</li>
+<li>
 <h4><code><a title="imodelsx.llm.LLM_HF" href="#imodelsx.llm.LLM_HF">LLM_HF</a></code></h4>
 </li>
 <li>
-<h4><code><a title="imodelsx.llm.LLM_HF_Pipeline" href="#imodelsx.llm.LLM_HF_Pipeline">LLM_HF_Pipeline</a></code></h4>
+<h4><code><a title="imodelsx.llm.LLM_HF_API" href="#imodelsx.llm.LLM_HF_API">LLM_HF_API</a></code></h4>
 </li>
 <li>
-<h4><code><a title="imodelsx.llm._LazyModule.__getattr__.<locals>.Placeholder" href="#imodelsx.llm._LazyModule.__getattr__.<locals>.Placeholder">_LazyModule.__getattr__.<locals>.Placeholder</a></code></h4>
-<ul class="">
-<li><code><a title="imodelsx.llm._LazyModule.__getattr__.<locals>.Placeholder.call" href="#imodelsx.llm._LazyModule.__getattr__.<locals>.Placeholder.call">call</a></code></li>
-</ul>
+<h4><code><a title="imodelsx.llm.LLM_HF_Pipeline" href="#imodelsx.llm.LLM_HF_Pipeline">LLM_HF_Pipeline</a></code></h4>
 </li>
 </ul>
 </li>

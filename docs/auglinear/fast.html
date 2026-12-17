@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">
+<meta name="generator" content="pdoc3 0.11.6">
+<title>imodelsx.auglinear.fast API documentation</title>
+<meta name="description" content="Building blocks of the fast Aug-Linear path (`AugLinear(fast_inference=True)`) …">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/10up-sanitize.css/13.0.0/sanitize.min.css" integrity="sha512-y1dtMcuvtTMJc1yPgEqF0ZjQbhnc/bFhyvIyVNb9Zk5mIGtqVaAB1Ttl28su8AvFMOY0EwRbAe+HCLqj6W7/KA==" crossorigin>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/10up-sanitize.css/13.0.0/typography.min.css" integrity="sha512-Y1DYSb995BAfxobCkKepB1BqJJTPrOp3zPL74AWFugHHmmdcvO+C48WLrUOlhGMc0QG7AE3f7gmvvcrmX2fDoA==" crossorigin>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/default.min.css" crossorigin>
+<style>:root{--highlight-color:#fe9}.flex{display:flex !important}body{line-height:1.5em}#content{padding:20px}#sidebar{padding:1.5em;overflow:hidden}#sidebar > *:last-child{margin-bottom:2cm}.http-server-breadcrumbs{font-size:130%;margin:0 0 15px 0}#footer{font-size:.75em;padding:5px 30px;border-top:1px solid #ddd;text-align:right}#footer p{margin:0 0 0 1em;display:inline-block}#footer p:last-child{margin-right:30px}h1,h2,h3,h4,h5{font-weight:300}h1{font-size:2.5em;line-height:1.1em}h2{font-size:1.75em;margin:2em 0 .50em 0}h3{font-size:1.4em;margin:1.6em 0 .7em 0}h4{margin:0;font-size:105%}h1:target,h2:target,h3:target,h4:target,h5:target,h6:target{background:var(--highlight-color);padding:.2em 0}a{color:#058;text-decoration:none;transition:color .2s ease-in-out}a:visited{color:#503}a:hover{color:#b62}.title code{font-weight:bold}h2[id^="header-"]{margin-top:2em}.ident{color:#900;font-weight:bold}pre code{font-size:.8em;line-height:1.4em;padding:1em;display:block}code{background:#f3f3f3;font-family:"DejaVu Sans Mono",monospace;padding:1px 4px;overflow-wrap:break-word}h1 code{background:transparent}pre{border-top:1px solid #ccc;border-bottom:1px solid #ccc;margin:1em 0}#http-server-module-list{display:flex;flex-flow:column}#http-server-module-list div{display:flex}#http-server-module-list dt{min-width:10%}#http-server-module-list p{margin-top:0}.toc ul,#index{list-style-type:none;margin:0;padding:0}#index code{background:transparent}#index h3{border-bottom:1px solid #ddd}#index ul{padding:0}#index h4{margin-top:.6em;font-weight:bold}@media (min-width:200ex){#index .two-column{column-count:2}}@media (min-width:300ex){#index .two-column{column-count:3}}dl{margin-bottom:2em}dl dl:last-child{margin-bottom:4em}dd{margin:0 0 1em 3em}#header-classes + dl > dd{margin-bottom:3em}dd dd{margin-left:2em}dd p{margin:10px 0}.name{background:#eee;font-size:.85em;padding:5px 10px;display:inline-block;min-width:40%}.name:hover{background:#e0e0e0}dt:target .name{background:var(--highlight-color)}.name > span:first-child{white-space:nowrap}.name.class > span:nth-child(2){margin-left:.4em}.inherited{color:#999;border-left:5px solid #eee;padding-left:1em}.inheritance em{font-style:normal;font-weight:bold}.desc h2{font-weight:400;font-size:1.25em}.desc h3{font-size:1em}.desc dt code{background:inherit}.source > summary,.git-link-div{color:#666;text-align:right;font-weight:400;font-size:.8em;text-transform:uppercase}.source summary > *{white-space:nowrap;cursor:pointer}.git-link{color:inherit;margin-left:1em}.source pre{max-height:500px;overflow:auto;margin:0}.source pre code{font-size:12px;overflow:visible;min-width:max-content}.hlist{list-style:none}.hlist li{display:inline}.hlist li:after{content:',\2002'}.hlist li:last-child:after{content:none}.hlist .hlist{display:inline;padding-left:1em}img{max-width:100%}td{padding:0 .5em}.admonition{padding:.1em 1em;margin:1em 0}.admonition-title{font-weight:bold}.admonition.note,.admonition.info,.admonition.important{background:#aef}.admonition.todo,.admonition.versionadded,.admonition.tip,.admonition.hint{background:#dfd}.admonition.warning,.admonition.versionchanged,.admonition.deprecated{background:#fd4}.admonition.error,.admonition.danger,.admonition.caution{background:lightpink}</style>
+<style media="screen and (min-width: 700px)">@media screen and (min-width:700px){#sidebar{width:30%;height:100vh;overflow:auto;position:sticky;top:0}#content{width:70%;max-width:100ch;padding:3em 4em;border-left:1px solid #ddd}pre code{font-size:1em}.name{font-size:1em}main{display:flex;flex-direction:row-reverse;justify-content:flex-end}.toc ul ul,#index ul ul{padding-left:1em}.toc > ul > li{margin-top:.5em}}</style>
+<style media="print">@media print{#sidebar h1{page-break-before:always}.source{display:none}}@media print{*{background:transparent !important;color:#000 !important;box-shadow:none !important;text-shadow:none !important}a[href]:after{content:" (" attr(href) ")";font-size:90%}a[href][title]:after{content:none}abbr[title]:after{content:" (" attr(title) ")"}.ir a:after,a[href^="javascript:"]:after,a[href^="#"]:after{content:""}pre,blockquote{border:1px solid #999;page-break-inside:avoid}thead{display:table-header-group}tr,img{page-break-inside:avoid}img{max-width:100% !important}@page{margin:0.5cm}p,h2,h3{orphans:3;widows:3}h1,h2,h3,h4,h5,h6{page-break-after:avoid}}</style>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha512-D9gUyxqja7hBtkWpPWGt9wfbfaMGVt9gnyCvYa+jojwwPHLCzUm5i8rpk7vD7wNee9bA35eYIjobYPaQuKS1MQ==" crossorigin></script>
+<script>window.addEventListener('DOMContentLoaded', () => {
+hljs.configure({languages: ['bash', 'css', 'diff', 'graphql', 'ini', 'javascript', 'json', 'plaintext', 'python', 'python-repl', 'rust', 'shell', 'sql', 'typescript', 'xml', 'yaml']});
+hljs.highlightAll();
+/* Collapse source docstrings */
+setTimeout(() => {
+[...document.querySelectorAll('.hljs.language-python > .hljs-string')]
+.filter(el => el.innerHTML.length > 200 && ['"""', "'''"].includes(el.innerHTML.substring(0, 3)))
+.forEach(el => {
+let d = document.createElement('details');
+d.classList.add('hljs-string');
+d.innerHTML = '<summary>"""</summary>' + el.innerHTML.substring(3);
+el.replaceWith(d);
+});
+}, 100);
+})</script>
+</head>
+<body>
+<main>
+<article id="content">
+<header>
+<h1 class="title">Module <code>imodelsx.auglinear.fast</code></h1>
+</header>
+<section id="section-intro">
+<p>Building blocks of the fast Aug-Linear path (<code>AugLinear(fast_inference=True)</code>).</p>
+<ul>
+<li>count_ngrams: word 1..n-gram counts per document (sparse), tokenizer of imodelsx.auglinear.fastdict.doc_ngrams</li>
+<li>tokenize_strings / embed_ngrams: embed each distinct n-gram once with an LM; n-grams are grouped by token length,
+so batches carry no padding, and the work is split over all given GPUs</li>
+<li>finetune_encoder: optionally fine-tune the LM on the training labels first, either on whole documents or on
+"n-gram bags" (each document is a random sample of its n-grams, embedded one by one and averaged: the
+Aug-Linear model itself, trained end to end), which usually helps most</li>
+</ul>
+</section>
+<section>
+</section>
+<section>
+</section>
+<section>
+<h2 class="section-title" id="header-functions">Functions</h2>
+<dl>
+<dt id="imodelsx.auglinear.fast.count_ngrams"><code class="name flex">
+<span>def <span class="ident">count_ngrams</span></span>(<span>texts,<br>ngrams: int = 2,<br>all_ngrams: bool = True,<br>vocab=None,<br>min_frequency: int = 1,<br>n_jobs: int = None,<br>chunk: int = 2000)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def count_ngrams(texts, ngrams: int = 2, all_ngrams: bool = True, vocab=None, min_frequency: int = 1,
+                 n_jobs: int = None, chunk: int = 2000):
+    &#34;&#34;&#34;Count word n-grams per document.
+
+    vocab=None: build the vocabulary from `texts` (n-grams occurring in &gt;= min_frequency documents, in order of first
+    occurrence) and return
+    (vocab list, CSR counts [n_docs, len(vocab)]). Given a vocab (list or dict n-gram -&gt; column), n-grams outside it
+    are dropped and only the counts are returned. Large inputs are counted in n_jobs processes (default: up to 32
+    when there are &gt;= 10,000 documents and the platform can fork).&#34;&#34;&#34;
+    import multiprocessing as mp
+    import os
+
+    texts = list(texts)
+    index = None if vocab is None else (vocab if isinstance(vocab, dict) else {g: j for j, g in enumerate(vocab)})
+    if n_jobs is None:
+        n_jobs = min(32, os.cpu_count() or 1) if len(texts) &gt;= 10000 else 1
+    if n_jobs &gt; 1 and &#34;fork&#34; not in mp.get_all_start_methods():
+        n_jobs = 1
+    global _COUNT_ARGS
+    _COUNT_ARGS = (ngrams, all_ngrams, index)
+    chunks = [texts[i: i + chunk] for i in range(0, len(texts), chunk)]
+    if n_jobs &gt; 1 and len(chunks) &gt; 1:
+        with mp.get_context(&#34;fork&#34;).Pool(n_jobs) as pool:  # children inherit _COUNT_ARGS (and the vocab) by fork
+            parts = pool.map(_count_chunk, chunks, chunksize=1)
+    else:
+        parts = [_count_chunk(c) for c in chunks]
+    if index is not None:
+        return sp.vstack([m for _, m in parts], format=&#34;csr&#34;) if parts else sp.csr_matrix((0, len(index)), dtype=np.float32)
+    # merge chunk vocabularies, then keep n-grams in &gt;= min_frequency documents, sorted
+    gindex = {}
+    mats = []
+    for local, m in parts:
+        remap = np.fromiter((gindex.setdefault(g, len(gindex)) for g in local), np.int64, len(local))
+        mats.append(sp.csr_matrix((m.data, remap[m.indices], m.indptr), shape=(m.shape[0], 0x7FFFFFFF)))
+    V = len(gindex)
+    C = sp.vstack([sp.csr_matrix((m.data, m.indices, m.indptr), shape=(m.shape[0], V)) for m in mats], format=&#34;csr&#34;) \
+        if mats else sp.csr_matrix((0, 0), dtype=np.float32)
+    grams = list(gindex)  # first-seen order (deterministic: chunks are merged in input order)
+    if min_frequency &lt;= 1:
+        return grams, C
+    df = np.bincount(C.indices, minlength=V)
+    keep = np.flatnonzero(df &gt;= min_frequency)
+    new_col = np.full(V, -1, np.int64)
+    new_col[keep] = np.arange(len(keep))
+    col = new_col[C.indices]
+    ok = col &gt;= 0
+    indptr = np.concatenate([[0], np.cumsum(ok)])[C.indptr]
+    C = sp.csr_matrix((C.data[ok], col[ok], indptr), shape=(C.shape[0], len(keep)))
+    return [grams[j] for j in keep], C</code></pre>
+</details>
+<div class="desc"><p>Count word n-grams per document.</p>
+<p>vocab=None: build the vocabulary from <code>texts</code> (n-grams occurring in &gt;= min_frequency documents, in order of first
+occurrence) and return
+(vocab list, CSR counts [n_docs, len(vocab)]). Given a vocab (list or dict n-gram -&gt; column), n-grams outside it
+are dropped and only the counts are returned. Large inputs are counted in n_jobs processes (default: up to 32
+when there are &gt;= 10,000 documents and the platform can fork).</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fast.embed_ngrams"><code class="name flex">
+<span>def <span class="ident">embed_ngrams</span></span>(<span>enc,<br>flat,<br>off,<br>pooling: str = 'mean',<br>dim=None,<br>devices=None,<br>token_budget: int = 131072,<br>verbose: bool = True)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def embed_ngrams(enc, flat, off, pooling: str = &#34;mean&#34;, dim=None, devices=None, token_budget: int = 131072,
+                 verbose: bool = True):
+    &#34;&#34;&#34;Embeddings [n_strings, d] (float16) of pre-tokenized strings. devices: list of torch devices; the encoder is
+    copied to each and the strings are split over them.&#34;&#34;&#34;
+    import copy
+
+    n = len(off) - 1
+    devices = devices or [next(enc.parameters()).device]
+    shards = np.array_split(np.arange(n), len(devices))
+    encs = [enc if torch.device(d) == next(enc.parameters()).device else copy.deepcopy(enc).to(d) for d in devices]
+    t0 = time.time()
+    with ThreadPoolExecutor(len(devices)) as ex:
+        outs = list(ex.map(lambda k: _embed_shard(encs[k], flat, off, shards[k], pooling, dim, devices[k], token_budget),
+                           range(len(devices))))
+    outs = [o for o in outs if o is not None]
+    if verbose:
+        print(f&#34;\tembedded {n:,} n-grams ({int(off[-1]):,} tokens) on {len(devices)} device(s) in {time.time() - t0:.0f}s&#34;)
+    return np.concatenate(outs) if outs else np.zeros((0, 0), np.float16)</code></pre>
+</details>
+<div class="desc"><p>Embeddings [n_strings, d] (float16) of pre-tokenized strings. devices: list of torch devices; the encoder is
+copied to each and the strings are split over them.</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fast.finetune_encoder"><code class="name flex">
+<span>def <span class="ident">finetune_encoder</span></span>(<span>enc,<br>tok,<br>kind: str,<br>y,<br>texts=None,<br>counts=None,<br>flat=None,<br>off=None,<br>mode: str = 'ngram_bags',<br>pooling: str = 'mean',<br>dim=None,<br>n_outputs: int = 1,<br>epochs: float = 1.0,<br>lr: float = 2e-05,<br>batch_size: int = 64,<br>bag_size: int = 64,<br>max_length: int = 256,<br>min_steps: int = 0,<br>optimizer: str = 'adamw',<br>grad_checkpointing: bool = False,<br>weight_decay: float = 0.01,<br>warmup: float = 0.05,<br>prefix: str = '',<br>suffix: str = '',<br>seed: int = 0,<br>grad_accum: int = 1,<br>compile: bool = False,<br>verbose: bool = True)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None, off=None, mode: str = &#34;ngram_bags&#34;,
+                     pooling: str = &#34;mean&#34;, dim=None, n_outputs: int = 1, epochs: float = 1.0, lr: float = 2e-5,
+                     batch_size: int = 64, bag_size: int = 64, max_length: int = 256, min_steps: int = 0,
+                     optimizer: str = &#34;adamw&#34;, grad_checkpointing: bool = False, weight_decay: float = 0.01,
+                     warmup: float = 0.05, prefix: str = &#34;&#34;, suffix: str = &#34;&#34;, seed: int = 0, grad_accum: int = 1,
+                     compile: bool = False, verbose: bool = True):
+    &#34;&#34;&#34;Fine-tune `enc` in place on the training labels with a linear head on top of its pooled output.
+
+    kind: &#39;regression&#39; (MSE), &#39;binary&#39; or &#39;multilabel&#39; (BCE), &#39;multiclass&#39; (cross-entropy); y: targets (class indices
+    for multiclass, 0/1 matrix for multilabel). mode=&#39;documents&#39; embeds whole documents (texts, truncated to
+    max_length tokens); mode=&#39;ngram_bags&#39; embeds bag_size n-grams sampled per document (needs counts, flat, off) and
+    averages them, i.e. trains the Aug-Linear model end to end. AdamW (optimizer=&#39;adamw8bit&#39; uses bitsandbytes&#39;
+    8-bit AdamW, for large models), fp32 weights with bf16 autocast, linear warmup and decay, min_steps optimizer
+    steps at least (small datasets get several passes); grad_accum splits each batch into that many micro-batches
+    (less GPU memory, same result); compile=True runs the encoder through torch.compile (fused kernels: faster and
+    about half the activation memory). Returns the encoder (in eval mode).&#34;&#34;&#34;
+    device = next(enc.parameters()).device
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    enc.float().train()
+    if grad_checkpointing:
+        enc.gradient_checkpointing_enable(gradient_checkpointing_kwargs={&#34;use_reentrant&#34;: False})
+    pad_id = tok.pad_token_id if tok.pad_token_id is not None else 0
+    with torch.no_grad():
+        d = enc(input_ids=torch.tensor([[pad_id]], device=device)).last_hidden_state.shape[-1]
+    head = nn.Linear(dim or d, n_outputs).to(device)
+    # Causal models pooled at the last token: right padding comes after the pooled token, so the attention mask can be
+    # dropped (less memory, faster attention kernels). Checked on a padded example rather than assumed.
+    use_mask = pooling != &#34;last&#34; or not _right_padding_harmless(enc, tok, device)
+    Y = _targets(y, kind)
+    params = list(enc.parameters()) + list(head.parameters())
+    if optimizer == &#34;adamw8bit&#34;:
+        import bitsandbytes as bnb
+
+        opt = bnb.optim.AdamW8bit(params, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
+    else:
+        opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98),
+                                fused=device.type == &#34;cuda&#34;)
+    n = len(Y)
+    order = np.concatenate([rng.permutation(n) for _ in range(max(1, math.ceil(epochs)))])[: max(1, int(epochs * n))]
+    steps = math.ceil(len(order) / batch_size)
+    if steps &lt; min_steps:
+        order = np.concatenate([order] + [rng.permutation(n) for _ in range(math.ceil(min_steps * batch_size / n))])
+        steps = max(min_steps, 1)
+        order = order[: steps * batch_size]
+    warm = max(1, int(warmup * steps))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: min((s + 1) / warm, max(0.0, (steps - s) / max(1, steps - warm))))
+    bags = NgramBags(counts, flat, off, bag_size, pad_id, seed=seed) if mode == &#34;ngram_bags&#34; else None
+    fwd = torch.compile(enc, dynamic=True) if compile else enc
+
+    def embed_batch(b):
+        if bags is not None:
+            out = None
+            for idx, T, m, L in bags.batch(b):
+                kw = {&#34;attention_mask&#34;: m.to(device)} if use_mask else {}
+                h = fwd(input_ids=T.to(device), **kw).last_hidden_state
+                e = _pool(h, L.to(device), pooling)
+                e = e[:, :dim] if dim else e
+                if out is None:
+                    out = torch.empty((len(b) * bag_size, e.shape[1]), dtype=e.dtype, device=device)
+                out[idx.to(device)] = e
+            return out.view(len(b), bag_size, -1).mean(1)
+        bt = tok([prefix + texts[i] + suffix for i in b], add_special_tokens=True, truncation=True,
+                 max_length=max_length, padding=True, return_tensors=&#34;pt&#34;)
+        if tok.padding_side == &#34;left&#34;:  # _pool assumes right padding
+            raise ValueError(&#34;set tokenizer.padding_side = &#39;right&#39;&#34;)
+        h = fwd(input_ids=bt[&#34;input_ids&#34;].to(device), attention_mask=bt[&#34;attention_mask&#34;].to(device)).last_hidden_state
+        e = _pool(h, bt[&#34;attention_mask&#34;].sum(1).to(device), pooling)
+        return e[:, :dim] if dim else e
+
+    t0 = time.time()
+    losses = []
+    it = tqdm(range(steps), desc=f&#34;fine-tuning ({mode})&#34;, disable=not verbose)
+    for s in it:
+        opt.zero_grad(set_to_none=True)
+        b_all = order[s * batch_size: (s + 1) * batch_size]
+        step_loss = 0.0
+        for b in np.array_split(b_all, min(grad_accum, len(b_all))):
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == &#34;cuda&#34;):
+                logits = head(embed_batch(b).float())
+            yb = Y[torch.from_numpy(b)].to(device)
+            if kind == &#34;multiclass&#34;:
+                loss = F.cross_entropy(logits, yb)
+            elif kind == &#34;regression&#34;:
+                loss = F.mse_loss(logits, yb)
+            else:
+                loss = F.binary_cross_entropy_with_logits(logits, yb)
+            (loss * len(b) / len(b_all)).backward()
+            step_loss += loss.item() * len(b) / len(b_all)
+        loss = torch.tensor(step_loss)
+        torch.nn.utils.clip_grad_norm_(params, 1.0)
+        opt.step()
+        sched.step()
+        losses.append(loss.item())
+        if s % 50 == 0:
+            it.set_postfix(loss=float(np.mean(losses[-50:])))
+    if grad_checkpointing:
+        enc.gradient_checkpointing_disable()
+    enc.eval()
+    finetune_encoder.last_info = {&#34;steps&#34;: steps, &#34;seconds&#34;: time.time() - t0, &#34;final_loss&#34;: float(np.mean(losses[-50:]))}
+    return enc</code></pre>
+</details>
+<div class="desc"><p>Fine-tune <code>enc</code> in place on the training labels with a linear head on top of its pooled output.</p>
+<p>kind: 'regression' (MSE), 'binary' or 'multilabel' (BCE), 'multiclass' (cross-entropy); y: targets (class indices
+for multiclass, 0/1 matrix for multilabel). mode='documents' embeds whole documents (texts, truncated to
+max_length tokens); mode='ngram_bags' embeds bag_size n-grams sampled per document (needs counts, flat, off) and
+averages them, i.e. trains the Aug-Linear model end to end. AdamW (optimizer='adamw8bit' uses bitsandbytes'
+8-bit AdamW, for large models), fp32 weights with bf16 autocast, linear warmup and decay, min_steps optimizer
+steps at least (small datasets get several passes); grad_accum splits each batch into that many micro-batches
+(less GPU memory, same result); compile=True runs the encoder through torch.compile (fused kernels: faster and
+about half the activation memory). Returns the encoder (in eval mode).</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fast.fold_blocks"><code class="name flex">
+<span>def <span class="ident">fold_blocks</span></span>(<span>E, mu, sd, W, b, block: int = 262144)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def fold_blocks(E, mu, sd, W, b, block: int = 262144):
+    &#34;&#34;&#34;imodelsx.auglinear.fastdict.fold for a large (e.g. float16) E, block by block: per-n-gram scores [V, C] and the
+    constant [C].&#34;&#34;&#34;
+    Ws = (W / sd[None, :]).T.astype(np.float32)
+    coef = np.empty((E.shape[0], Ws.shape[1]), np.float32)
+    for a in range(0, E.shape[0], block):
+        coef[a: a + block] = np.asarray(E[a: a + block], np.float32) @ Ws
+    return coef, (b - (mu / sd) @ W.T).astype(np.float32)</code></pre>
+</details>
+<div class="desc"><p>imodelsx.auglinear.fastdict.fold for a large (e.g. float16) E, block by block: per-n-gram scores [V, C] and the
+constant [C].</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fast.load_encoder"><code class="name flex">
+<span>def <span class="ident">load_encoder</span></span>(<span>checkpoint: str, device='cuda', dtype=torch.bfloat16)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def load_encoder(checkpoint: str, device=&#34;cuda&#34;, dtype=torch.bfloat16):
+    from transformers import AutoModel, AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(checkpoint, trust_remote_code=True)
+    enc = AutoModel.from_pretrained(checkpoint, trust_remote_code=True, torch_dtype=dtype).to(device).eval()
+    return tok, enc</code></pre>
+</details>
+<div class="desc"></div>
+</dd>
+<dt id="imodelsx.auglinear.fast.pool_counts"><code class="name flex">
+<span>def <span class="ident">pool_counts</span></span>(<span>counts, E, mean: bool = True, block: int = 262144)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def pool_counts(counts, E, mean: bool = True, block: int = 262144):
+    &#34;&#34;&#34;Document features counts @ E ([n_docs, d] float32), divided by each document&#39;s number of n-gram occurrences
+    if mean. E may be float16; it is converted block by block (never all at once).&#34;&#34;&#34;
+    C = counts.tocsc()
+    out = np.zeros((C.shape[0], E.shape[1]), np.float32)
+    for a in range(0, C.shape[0] and C.shape[1], block):
+        c = C[:, a: a + block]
+        if c.nnz:
+            out += np.asarray(c @ np.asarray(E[a: a + block], np.float32), np.float32)
+    if mean:
+        out /= np.maximum(np.asarray(counts.sum(1)).ravel(), 1)[:, None].astype(np.float32)
+    return out</code></pre>
+</details>
+<div class="desc"><p>Document features counts @ E ([n_docs, d] float32), divided by each document's number of n-gram occurrences
+if mean. E may be float16; it is converted block by block (never all at once).</p></div>
+</dd>
+<dt id="imodelsx.auglinear.fast.tokenize_strings"><code class="name flex">
+<span>def <span class="ident">tokenize_strings</span></span>(<span>tok,<br>strings,<br>prefix: str = '',<br>suffix: str = '',<br>max_length: int = 64,<br>chunk: int = 100000,<br>check: int = 20000,<br>seed: int = 0)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def tokenize_strings(tok, strings, prefix: str = &#34;&#34;, suffix: str = &#34;&#34;, max_length: int = 64, chunk: int = 100_000,
+                     check: int = 20_000, seed: int = 0):
+    &#34;&#34;&#34;Token ids of each string as one flat int32 array plus offsets (string j = flat[off[j]:off[j + 1]]).
+
+    For word n-grams (no prefix or suffix, at most one space each) and a tokenizer that splits words before
+    sub-word merges (BPE and WordPiece models do), the n-grams are tokenized from their words (_tokenize_composed:
+    one tokenizer call per distinct word instead of per n-gram). This is checked against tokenizing directly on
+    `check` random strings and used only if they all agree; otherwise every string is tokenized directly.&#34;&#34;&#34;
+    strings = list(strings)
+    if not prefix and not suffix and len(strings) &gt; 4 * check and all(s.count(&#34; &#34;) &lt;= 1 for s in strings[:1000]):
+        sample = [strings[j] for j in np.random.default_rng(seed).choice(len(strings), check, replace=False)]
+        try:  # check on a sample first (cheap), then compose everything
+            fc, oc = _tokenize_composed(tok, sample, max_length)
+            fd, od = _tokenize_direct(tok, sample, max_length=max_length)
+            ok = np.array_equal(fc, fd) and np.array_equal(oc, od)
+        except ValueError:
+            ok = False
+        if ok:
+            return _tokenize_composed(tok, strings, max_length)
+    return _tokenize_direct(tok, strings, prefix, suffix, max_length, chunk=chunk)</code></pre>
+</details>
+<div class="desc"><p>Token ids of each string as one flat int32 array plus offsets (string j = flat[off[j]:off[j + 1]]).</p>
+<p>For word n-grams (no prefix or suffix, at most one space each) and a tokenizer that splits words before
+sub-word merges (BPE and WordPiece models do), the n-grams are tokenized from their words (_tokenize_composed:
+one tokenizer call per distinct word instead of per n-gram). This is checked against tokenizing directly on
+<code>check</code> random strings and used only if they all agree; otherwise every string is tokenized directly.</p></div>
+</dd>
+</dl>
+</section>
+<section>
+<h2 class="section-title" id="header-classes">Classes</h2>
+<dl>
+<dt id="imodelsx.auglinear.fast.NgramBags"><code class="flex name class">
+<span>class <span class="ident">NgramBags</span></span>
+<span>(</span><span>counts, flat, off, k: int, pad_id: int, max_tok: int = 16, seed: int = 0)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">class NgramBags:
+    &#34;&#34;&#34;Samples k n-grams per document (with replacement, probability proportional to count), so the mean of their
+    embeddings is an unbiased estimate of the document&#39;s mean-pooled Aug-Linear feature.&#34;&#34;&#34;
+
+    def __init__(self, counts, flat, off, k: int, pad_id: int, max_tok: int = 16, seed: int = 0):
+        self.C = counts.tocsr()
+        self.flat, self.off = flat, off
+        self.k, self.pad_id, self.max_tok = k, pad_id, max_tok
+        self.rng = np.random.default_rng(seed)
+
+    def batch(self, docs):
+        docs = np.asarray(docs)
+        st, en = self.C.indptr[docs], self.C.indptr[docs + 1]
+        nn_ = en - st
+        sel = np.concatenate([np.arange(a, b) for a, b in zip(st, en)]) if nn_.sum() else np.zeros(0, np.int64)
+        G = np.cumsum(self.C.data[sel].astype(np.float64))
+        dstart = np.concatenate([[0], np.cumsum(nn_)[:-1]])
+        base = np.where(dstart &gt; 0, G[np.maximum(dstart - 1, 0)] if len(G) else 0.0, 0.0)
+        tot = np.where(nn_ &gt; 0, G[np.maximum(dstart + nn_ - 1, 0)] - base if len(G) else 1.0, 1.0)
+        u = self.rng.random((len(docs), self.k))
+        pick = np.searchsorted(G, (base[:, None] + u * tot[:, None]).ravel(), side=&#34;right&#34;)
+        pick = np.minimum(pick, np.repeat(dstart + np.maximum(nn_, 1) - 1, self.k))
+        cols = self.C.indices[sel][pick] if len(sel) else np.zeros(len(docs) * self.k, np.int64)
+        o0, o1 = self.off[cols], self.off[cols + 1]
+        L = np.minimum(o1 - o0, self.max_tok)
+        long_ = (o1 - o0) &gt; self.max_tok  # keep the final token (e.g. the end-of-text token pooled by &#39;last&#39;)
+        groups = []
+        for lo, W in ((0, 4), (4, 8), (8, self.max_tok)):  # width buckets: little padding
+            idx = np.flatnonzero((L &gt; lo) &amp; (L &lt;= W))
+            if len(idx) == 0:
+                continue
+            ar = np.arange(W)[None, :]
+            pos = o0[idx, None] + ar
+            if long_[idx].any():
+                pos[long_[idx], self.max_tok - 1] = o1[idx][long_[idx]] - 1
+            m = ar &lt; L[idx, None]
+            T = np.where(m, self.flat[np.minimum(pos, len(self.flat) - 1)], self.pad_id).astype(np.int64)
+            groups.append((torch.from_numpy(idx), torch.from_numpy(T), torch.from_numpy(m.astype(np.int64)),
+                           torch.from_numpy(L[idx].astype(np.int64))))
+        return groups</code></pre>
+</details>
+<div class="desc"><p>Samples k n-grams per document (with replacement, probability proportional to count), so the mean of their
+embeddings is an unbiased estimate of the document's mean-pooled Aug-Linear feature.</p></div>
+<h3>Methods</h3>
+<dl>
+<dt id="imodelsx.auglinear.fast.NgramBags.batch"><code class="name flex">
+<span>def <span class="ident">batch</span></span>(<span>self, docs)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def batch(self, docs):
+    docs = np.asarray(docs)
+    st, en = self.C.indptr[docs], self.C.indptr[docs + 1]
+    nn_ = en - st
+    sel = np.concatenate([np.arange(a, b) for a, b in zip(st, en)]) if nn_.sum() else np.zeros(0, np.int64)
+    G = np.cumsum(self.C.data[sel].astype(np.float64))
+    dstart = np.concatenate([[0], np.cumsum(nn_)[:-1]])
+    base = np.where(dstart &gt; 0, G[np.maximum(dstart - 1, 0)] if len(G) else 0.0, 0.0)
+    tot = np.where(nn_ &gt; 0, G[np.maximum(dstart + nn_ - 1, 0)] - base if len(G) else 1.0, 1.0)
+    u = self.rng.random((len(docs), self.k))
+    pick = np.searchsorted(G, (base[:, None] + u * tot[:, None]).ravel(), side=&#34;right&#34;)
+    pick = np.minimum(pick, np.repeat(dstart + np.maximum(nn_, 1) - 1, self.k))
+    cols = self.C.indices[sel][pick] if len(sel) else np.zeros(len(docs) * self.k, np.int64)
+    o0, o1 = self.off[cols], self.off[cols + 1]
+    L = np.minimum(o1 - o0, self.max_tok)
+    long_ = (o1 - o0) &gt; self.max_tok  # keep the final token (e.g. the end-of-text token pooled by &#39;last&#39;)
+    groups = []
+    for lo, W in ((0, 4), (4, 8), (8, self.max_tok)):  # width buckets: little padding
+        idx = np.flatnonzero((L &gt; lo) &amp; (L &lt;= W))
+        if len(idx) == 0:
+            continue
+        ar = np.arange(W)[None, :]
+        pos = o0[idx, None] + ar
+        if long_[idx].any():
+            pos[long_[idx], self.max_tok - 1] = o1[idx][long_[idx]] - 1
+        m = ar &lt; L[idx, None]
+        T = np.where(m, self.flat[np.minimum(pos, len(self.flat) - 1)], self.pad_id).astype(np.int64)
+        groups.append((torch.from_numpy(idx), torch.from_numpy(T), torch.from_numpy(m.astype(np.int64)),
+                       torch.from_numpy(L[idx].astype(np.int64))))
+    return groups</code></pre>
+</details>
+<div class="desc"></div>
+</dd>
+</dl>
+</dd>
+</dl>
+</section>
+</article>
+<nav id="sidebar">
+<div class="toc">
+<ul></ul>
+</div>
+<ul id="index">
+<li><h3>Super-module</h3>
+<ul>
+<li><code><a title="imodelsx.auglinear" href="index.html">imodelsx.auglinear</a></code></li>
+</ul>
+</li>
+<li><h3><a href="#header-functions">Functions</a></h3>
+<ul class="two-column">
+<li><code><a title="imodelsx.auglinear.fast.count_ngrams" href="#imodelsx.auglinear.fast.count_ngrams">count_ngrams</a></code></li>
+<li><code><a title="imodelsx.auglinear.fast.embed_ngrams" href="#imodelsx.auglinear.fast.embed_ngrams">embed_ngrams</a></code></li>
+<li><code><a title="imodelsx.auglinear.fast.finetune_encoder" href="#imodelsx.auglinear.fast.finetune_encoder">finetune_encoder</a></code></li>
+<li><code><a title="imodelsx.auglinear.fast.fold_blocks" href="#imodelsx.auglinear.fast.fold_blocks">fold_blocks</a></code></li>
+<li><code><a title="imodelsx.auglinear.fast.load_encoder" href="#imodelsx.auglinear.fast.load_encoder">load_encoder</a></code></li>
+<li><code><a title="imodelsx.auglinear.fast.pool_counts" href="#imodelsx.auglinear.fast.pool_counts">pool_counts</a></code></li>
+<li><code><a title="imodelsx.auglinear.fast.tokenize_strings" href="#imodelsx.auglinear.fast.tokenize_strings">tokenize_strings</a></code></li>
+</ul>
+</li>
+<li><h3><a href="#header-classes">Classes</a></h3>
+<ul>
+<li>
+<h4><code><a title="imodelsx.auglinear.fast.NgramBags" href="#imodelsx.auglinear.fast.NgramBags">NgramBags</a></code></h4>
+<ul class="">
+<li><code><a title="imodelsx.auglinear.fast.NgramBags.batch" href="#imodelsx.auglinear.fast.NgramBags.batch">batch</a></code></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</nav>
+</main>
+<footer id="footer">
+<p>Generated by <a href="https://pdoc3.github.io/pdoc" title="pdoc: Python API documentation generator"><cite>pdoc</cite> 0.11.6</a>.</p>
+</footer>
+</body>
+</html>

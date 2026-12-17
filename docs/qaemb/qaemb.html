@@ -85,7 +85,7 @@ el.replaceWith(d);
 <dl>
 <dt id="imodelsx.qaemb.qaemb.QAEmb"><code class="flex name class">
 <span>class <span class="ident">QAEmb</span></span>
-<span>(</span><span>questions: List[str],<br>checkpoint: str = 'mistralai/Mistral-7B-Instruct-v0.2',<br>use_cache: bool = True,<br>batch_size: int = 16,<br>prompt_custom: str = None,<br>CACHE_DIR: str = '/home/chansingh/cache_qa_embedder')</span>
+<span>(</span><span>questions: List[str],<br>checkpoint: str = 'mistralai/Mistral-7B-Instruct-v0.2',<br>use_cache: bool = True,<br>batch_size: int = 16,<br>prompt_custom: str = None,<br>CACHE_DIR: str = '/home/chandan.singh/cache_qa_embedder')</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -135,7 +135,7 @@ el.replaceWith(d);
                 self.prompt = &#39;&lt;|begin_of_text|&gt;&lt;|start_header_id|&gt;system&lt;|end_header_id|&gt;\n\nYou are a concise, helpful assistant.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;user&lt;|end_header_id|&gt;\n\nInput text: and i just kept on laughing because it was so\nQuestion: Does the input mention laughter?\nAnswer with Yes or No.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;assistant&lt;|end_header_id|&gt;\n\nYes&lt;|eot_id|&gt;&lt;|start_header_id|&gt;user&lt;|end_header_id|&gt;\n\nInput text: what a crazy day things just kept on happening\nQuestion: Is the sentence related to food preparation?\nAnswer with Yes or No.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;assistant&lt;|end_header_id|&gt;\n\nNo&lt;|eot_id|&gt;&lt;|start_header_id|&gt;user&lt;|end_header_id|&gt;\n\nInput text: i felt like a fly on the wall just waiting for\nQuestion: Does the text use a metaphor or figurative language?\nAnswer with Yes or No.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;assistant&lt;|end_header_id|&gt;\n\nYes&lt;|eot_id|&gt;&lt;|start_header_id|&gt;user&lt;|end_header_id|&gt;\n\nInput text: he takes too long in there getting the pans from\nQuestion: Is there a reference to sports?\nAnswer with Yes or No.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;assistant&lt;|end_header_id|&gt;\n\nNo&lt;|eot_id|&gt;&lt;|start_header_id|&gt;user&lt;|end_header_id|&gt;\n\nInput text: was silent and lovely and there was no sound except\nQuestion: Is the sentence expressing confusion or uncertainty?\nAnswer with Yes or No.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;assistant&lt;|end_header_id|&gt;\n\nNo&lt;|eot_id|&gt;&lt;|start_header_id|&gt;user&lt;|end_header_id|&gt;\n\nInput text: {example}\nQuestion: {question}\nAnswer with Yes or No.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;assistant&lt;|end_header_id|&gt;\n\n&#39;
             else:
                 self.prompt = &#39;&lt;|begin_of_text|&gt;&lt;|start_header_id|&gt;system&lt;|end_header_id|&gt;\n\nYou are a concise, helpful assistant.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;user&lt;|end_header_id|&gt;\n\nInput text: {example}\nQuestion: {question}\nAnswer with yes or no, then give an explanation.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;assistant&lt;|end_header_id|&gt;\n\n&#39;
-        elif &#39;Qwen&#39; in checkpoint:
+        elif &#39;Qwen3&#39; in checkpoint:
             self.prompt = &#39;&lt;|im_start|&gt;user\nInput: {example}\nQuestion: {question} Answer yes or no.&lt;|im_end|&gt;\n&lt;|im_start|&gt;assistant\n&lt;think&gt;\n\n&lt;/think&gt;\n\n&#39;
             # self.prompt = &#39;Input: {example}\nQuestion: {question} Answer yes or no.\nAnswer:&#39;
         else:
@@ -184,11 +184,11 @@ el.replaceWith(d);
             for question in self.questions
         ]
 
-        if self.checkpoint.startswith(&#39;gpt-4&#39;):
+        if imodelsx.llm.is_api_checkpoint(self.checkpoint):
             answers = [
                 self.llm(
                     programs[i],
-                    max_new_tokens=1,
+                    max_completion_tokens=1,
                     verbose=verbose,
                     use_cache=self.use_cache,
                 )

@@ -103,6 +103,7 @@ el.replaceWith(d);
         assert len(np.unique(y)) &gt; 1, &#39;y should have more than 1 unique value&#39;
         if not isinstance(self, RegressorMixin):
             assert len(np.unique(y)) &lt;= 2, &#39;only binary classification is supported&#39;
+        import imodels  # lazy: only needed here
         X, y, _ = imodels.util.arguments.check_fit_arguments(
             self, X, y, feature_names)
         self.feature_names = feature_names
@@ -157,6 +158,7 @@ el.replaceWith(d);
         assert not (predict_strategy == &#39;text&#39; and X_text is None)
 
         if predict_strategy == &#39;tabular&#39;:
+            import imodels  # lazy: only needed here
             X = imodels.util.arguments.check_fit_X(X)
             # predict whether input has any of the features in stump_keywords_idxs
             X_feats = X[:, self.stump_keywords_idxs]
@@ -432,6 +434,7 @@ Currently only supports binary classification with binary features.</p></div>
     assert len(np.unique(y)) &gt; 1, &#39;y should have more than 1 unique value&#39;
     if not isinstance(self, RegressorMixin):
         assert len(np.unique(y)) &lt;= 2, &#39;only binary classification is supported&#39;
+    import imodels  # lazy: only needed here
     X, y, _ = imodels.util.arguments.check_fit_arguments(
         self, X, y, feature_names)
     self.feature_names = feature_names
@@ -516,6 +519,7 @@ Currently only supports binary classification with binary features.</p></div>
     assert not (predict_strategy == &#39;text&#39; and X_text is None)
 
     if predict_strategy == &#39;tabular&#39;:
+        import imodels  # lazy: only needed here
         X = imodels.util.arguments.check_fit_X(X)
         # predict whether input has any of the features in stump_keywords_idxs
         X_feats = X[:, self.stump_keywords_idxs]

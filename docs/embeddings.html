@@ -72,7 +72,8 @@ el.replaceWith(d);
     # load model
     # get embeddings for each text from the corpus
     tokenizer = AutoTokenizer.from_pretrained(checkpoint)
-    model = AutoModel.from_pretrained(checkpoint).to(&#34;cuda&#34;)
+    device = &#34;cuda&#34; if torch.cuda.is_available() else &#34;cpu&#34;
+    model = AutoModel.from_pretrained(checkpoint).to(device)
 
     # calculate embeddings
     embs = []
@@ -82,7 +83,7 @@ el.replaceWith(d);
             # tokenize
             inputs = tokenizer(
                 t, return_tensors=&#34;pt&#34;, padding=True, truncation=True
-            ).to(&#34;cuda&#34;)
+            ).to(device)
             # Shape: [batch_size, seq_len, hidden_size]
             outputs = model(**inputs).last_hidden_state.detach().cpu().numpy()
             # average over sequence length

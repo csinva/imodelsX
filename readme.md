@@ -234,6 +234,31 @@ for k, v in sorted(m.coefs_dict_.items(), key=lambda item: item[1])[:8]:
     print('\t', k, round(v, 2))
 ```
 
+### Fast Aug-Linear at scale: fine-tuning on n-gram bags and an n-gram dictionary at test time
+
+With `fast_inference=True`, Aug-Linear embeds each distinct training n-gram once (batched over all visible GPUs), fits the linear model, then compiles it into a hashed n-gram dictionary that scores raw text on CPU without the LLM (about 200 MiB of text per second per core, about 1.8 GiB/s on 12 cores). `finetune='ngram_bags'` first fine-tunes the LLM on the training labels as an Aug-Linear model (each document is a bag of its sampled n-grams), which usually gives the largest gain.
+
+```python
+from imodelsx import AugLinearClassifier
+
+m = AugLinearClassifier(
+    checkpoint='Qwen/Qwen3-Embedding-0.6B',
+    ngrams=2, all_ngrams=True,       # words and word pairs
+    fast_inference=True,             # n-gram dictionary + compiled scorer at test time (no LLM)
+    ngram_pooling='mean',            # average the n-gram embeddings of a document
+    embedding_pooling='last',        # Qwen3-Embedding pools the last token
+    embedding_prefix='',
+    finetune='ngram_bags',           # or 'documents', or None
+    finetune_kwargs=dict(lr=5e-5, batch_size=128, bag_size=64, min_steps=600, compile=True),
+)
+m.fit(X_train, y_train)              # y: labels, or a 0/1 matrix for multi-label
+m.predict(X_test)                    # also predict_proba, decision_function
+m.coefs_dict_                        # n-gram -> coefficient
+m.fit_linear(linear_model=...)       # refit only the linear model (no LLM), e.g. another regularization
+```
+
+In the Luxical 2.0 classification suite (8 tasks), this recipe with Qwen3-Embedding-4B matches Luxical-Two on accuracy while scoring text 50x faster on one CPU core.
+
 # KAN
 ```python
 import imodelsx

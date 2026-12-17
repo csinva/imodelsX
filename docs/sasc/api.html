@@ -45,7 +45,7 @@ el.replaceWith(d);
 <h2 class="section-title" id="header-functions">Functions</h2>
 <dl>
 <dt id="imodelsx.sasc.api.explain_module_sasc"><code class="name flex">
-<span>def <span class="ident">explain_module_sasc</span></span>(<span>text_str_list: List[str],<br>mod: Callable[[List[str]], List[float]],<br>ngrams: int = 3,<br>all_ngrams: bool = True,<br>num_top_ngrams: int = 75,<br>use_cache: bool = True,<br>cache_filename: str = None,<br>llm_checkpoint: str = 'text-davinci-003',<br>llm_cache_dir: str = '.llm_cache',<br>num_summaries: int = 3,<br>num_top_ngrams_to_use: int = 30,<br>num_top_ngrams_to_consider: int = 50,<br>num_synthetic_strs: int = 20,<br>seed: int = 0,<br>verbose: bool = True) ‑> Dict[str, List]</span>
+<span>def <span class="ident">explain_module_sasc</span></span>(<span>text_str_list: List[str],<br>mod: Callable[[List[str]], List[float]],<br>ngrams: int = 3,<br>all_ngrams: bool = True,<br>num_top_ngrams: int = 75,<br>use_cache: bool = True,<br>cache_filename: str = None,<br>llm_checkpoint: str = 'gpt-4o-mini',<br>llm_cache_dir: str = '.llm_cache',<br>num_summaries: int = 3,<br>num_top_ngrams_to_use: int = 30,<br>num_top_ngrams_to_consider: int = 50,<br>num_synthetic_strs: int = 20,<br>seed: int = 0,<br>verbose: bool = True) ‑> Dict[str, List]</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -62,7 +62,7 @@ el.replaceWith(d);
     use_cache: bool = True,
     cache_filename: str = None,
     # generate explanation candidates
-    llm_checkpoint: str = &#34;text-davinci-003&#34;,
+    llm_checkpoint: str = &#34;gpt-4o-mini&#34;,
     llm_cache_dir: str = &#34;.llm_cache&#34;,
     num_summaries: int = 3,
     num_top_ngrams_to_use: int = 30,
@@ -147,7 +147,7 @@ el.replaceWith(d);
     explanation_dict[&#34;ngrams_scores&#34;] = ngrams_scores
 
     # compute explanation candidates
-    llm = imodelsx.llm.get_llm(llm_checkpoint, llm_cache_dir)
+    llm = imodelsx.llm.get_llm(llm_checkpoint, CACHE_DIR=llm_cache_dir)
     (
         explanation_strs,
         _,

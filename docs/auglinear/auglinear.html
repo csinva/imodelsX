@@ -52,7 +52,7 @@ Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
 <dl>
 <dt id="imodelsx.auglinear.auglinear.AugLinear"><code class="flex name class">
 <span>class <span class="ident">AugLinear</span></span>
-<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>ngrams: int = 2,<br>all_ngrams: bool = False,<br>min_frequency: int = 1,<br>tokenizer_ngrams=None,<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>fit_with_ngram_decomposition=True,<br>embedding_prefix='Represent the short phrase for sentiment classification: ',<br>embedding_suffix='',<br>embedding_ngram_strategy='mean',<br>zeroshot_class_dict: Dict[int, str] = None,<br>zeroshot_strategy: str = 'pos_class',<br>prune_stopwords: bool = False)</span>
+<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>ngrams: int = 2,<br>all_ngrams: bool = False,<br>min_frequency: int = 1,<br>tokenizer_ngrams=None,<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>fit_with_ngram_decomposition=True,<br>embedding_prefix='Represent the short phrase for sentiment classification: ',<br>embedding_suffix='',<br>embedding_ngram_strategy='mean',<br>zeroshot_class_dict: Dict[int, str] = None,<br>zeroshot_strategy: str = 'pos_class',<br>prune_stopwords: bool = False,<br>fast_inference: bool = False,<br>ngram_pooling: str = 'sum',<br>embedding_pooling: str = 'mean',<br>embedding_dim: int = None,<br>finetune: str = None,<br>finetune_kwargs: dict = None,<br>linear_model=None,<br>devices=None)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -78,6 +78,14 @@ Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
         zeroshot_class_dict: Dict[int, str] = None,
         zeroshot_strategy: str = &#39;pos_class&#39;,
         prune_stopwords: bool = False,
+        fast_inference: bool = False,
+        ngram_pooling: str = &#34;sum&#34;,
+        embedding_pooling: str = &#34;mean&#34;,
+        embedding_dim: int = None,
+        finetune: str = None,
+        finetune_kwargs: dict = None,
+        linear_model=None,
+        devices=None,
     ):
         &#34;&#34;&#34;AugLinear Class - use either AugLinearClassifier or AugLinearRegressor rather than initializing this class directly.
 
@@ -119,10 +127,40 @@ Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
             &#39;pos_class&#39; or &#39;difference&#39;
         prune_stopwords
             Whether to prune stopwords and ngrams with length &lt; 3
+        fast_inference
+            If True, use the fast n-gram dictionary path (recommended for large datasets): n-grams are words
+            (\\w+ runs) and single punctuation characters, each distinct training n-gram is embedded once (batched,
+            no padding, over all `devices`), features are standardized, and after fitting the model is compiled into
+            a hashed n-gram dictionary (imodelsx.auglinear.fastdict.FastDict) that scores raw text on CPU without the
+            LM (about 200 MiB of text per second per core). n-grams unseen in training are dropped at test time.
+            Supports ngrams &lt;= 2 and multi-label targets (y as a 0/1 matrix).
+        ngram_pooling
+            (fast_inference) &#39;sum&#39; of the n-gram embeddings of a document (as in the paper) or &#39;mean&#39;
+            (divided by the number of n-grams; usually better for long documents)
+        embedding_pooling
+            (fast_inference or finetune) how an n-gram&#39;s token states become its embedding: &#39;mean&#39;, &#39;last&#39;
+            (last token, e.g. for Qwen3-Embedding) or &#39;cls&#39;
+        embedding_dim
+            (fast_inference) keep only the first embedding_dim dimensions (Matryoshka embeddings)
+        finetune
+            None, &#39;documents&#39; or &#39;ngram_bags&#39;: fine-tune the LM on the training labels before embedding the n-grams.
+            &#39;documents&#39; trains on whole documents; &#39;ngram_bags&#39; trains on bags of n-grams sampled from each
+            document and averaged, i.e. the Aug-Linear model itself end to end (usually the better choice).
+            Only the training data passed to fit is used.
+        finetune_kwargs
+            Options for imodelsx.auglinear.fast.finetune_encoder, e.g. dict(lr=2e-5, epochs=1, batch_size=64,
+            bag_size=64, min_steps=600, optimizer=&#39;adamw8bit&#39;, grad_checkpointing=True)
+        linear_model
+            Estimator fit on the (standardized) document features; it must expose coef_ and intercept_ after fit,
+            and may take fit(X, y, eval_set=(X_val, y_val)). Default: LogisticRegressionCV (classification),
+            RidgeCV (regression), imodelsx.auglinear.linear.TorchLinear (multi-label). For classification the
+            targets it sees are class indices 0..n_classes-1 (multi-label: the 0/1 matrix).
+        devices
+            (fast_inference) torch devices for the LM, e.g. [&#39;cuda:0&#39;, &#39;cuda:1&#39;]; default: all visible GPUs, else CPU
         &#34;&#34;&#34;
         self.checkpoint = checkpoint
         self.ngrams = ngrams
-        if tokenizer_ngrams == None:
+        if tokenizer_ngrams == None and not fast_inference:
             from spacy.lang.en import English
             self.tokenizer_ngrams = English().tokenizer
         else:
@@ -140,6 +178,14 @@ Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
         self.zeroshot_class_dict = zeroshot_class_dict
         self.zeroshot_strategy = zeroshot_strategy
         self.prune_stopwords = prune_stopwords
+        self.fast_inference = fast_inference
+        self.ngram_pooling = ngram_pooling
+        self.embedding_pooling = embedding_pooling
+        self.embedding_dim = embedding_dim
+        self.finetune = finetune
+        self.finetune_kwargs = finetune_kwargs
+        self.linear_model = linear_model
+        self.devices = devices
 
     def fit(
         self,
@@ -148,6 +194,7 @@ Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
         verbose=True,
         cache_linear_coefs: bool = True,
         batch_size: int = 8,
+        eval_set=None,
     ):
         &#34;&#34;&#34;Extract embeddings then fit linear model
 
@@ -159,7 +206,14 @@ Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
             Whether to compute and cache linear coefs into self.coefs_dict_
         batch_size, optional
             if not None, batch size to pass while calculating embeddings
+        eval_set, optional
+            (fast_inference) (X_val, y_val), passed on (as features) to a linear_model whose fit takes eval_set,
+            e.g. for early stopping
         &#34;&#34;&#34;
+        if self.fast_inference:
+            return self._fit_fast(X, y, eval_set=eval_set, verbose=verbose)
+        if self.finetune is not None:
+            raise ValueError(&#34;finetune requires fast_inference=True&#34;)
 
         # metadata
         if isinstance(self, ClassifierMixin):
@@ -381,24 +435,38 @@ Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
         &#34;&#34;&#34;
 
         check_is_fitted(self)
-        preds = self._predict_cached(X, warn=warn)
+        if self.fast_inference:
+            scores = self.decision_function(X)
+            if isinstance(self, RegressorMixin):
+                return scores
+            if self.multilabel_:
+                return (scores &gt; 0).astype(int)
+            if scores.ndim == 1:
+                return self.classes_[(scores &gt; 0).astype(int)]
+            return self.classes_[np.argmax(scores, axis=1)]
+        preds = self._predict_cached(X, warn=warn) + self.linear.intercept_
         if isinstance(self, RegressorMixin):
             return preds
         elif isinstance(self, ClassifierMixin):
             # multiclass classification
             if preds.ndim &gt; 1:
-                return np.argmax(preds, axis=1)
+                return self.classes_[np.argmax(preds, axis=1)]
             else:
-                return (preds + self.linear.intercept_ &gt; 0).astype(int)
+                return self.classes_[(preds &gt; 0).astype(int)]
 
     def predict_proba(self, X, warn=True):
         if not isinstance(self, ClassifierMixin):
             raise Exception(&#34;predict_proba only available for Classifier&#34;)
         check_is_fitted(self)
-        preds = self._predict_cached(X, warn=warn)
-        if preds.ndim == 1 or preds.shape[1] == 1:
-            logits = np.vstack(
-                (1 - preds.squeeze(), preds.squeeze())).transpose()
+        if self.fast_inference:
+            scores = self.decision_function(X)
+            if self.multilabel_:
+                return 1 / (1 + np.exp(-scores))
+            preds = scores
+        else:
+            preds = self._predict_cached(X, warn=warn) + self.linear.intercept_
+        if preds.ndim == 1:
+            logits = np.column_stack((np.zeros(len(preds)), preds))
         else:  # multiclass classification
             logits = preds
         return softmax(logits, axis=1)
@@ -408,7 +476,7 @@ Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
         assert hasattr(self, &#34;coefs_dict_&#34;), &#34;coefs are not cached!&#34;
         preds = []
         n_unseen_ngrams = 0
-        n_classes = len(self.classes_)
+        n_classes = len(self.classes_) if isinstance(self, ClassifierMixin) else 1
         for x in X:
             if n_classes &gt; 2:
                 pred = np.zeros(n_classes)
@@ -433,7 +501,163 @@ Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
 For better performance, call cache_linear_coefs on the test dataset \
 before calling predict.&#34;
             )
-        return np.array(preds).squeeze()
+        return np.array(preds)
+
+    # ---- fast path (fast_inference=True) ------------------------------------------------------------------------
+    def _fit_fast(self, X, y, eval_set=None, verbose=True):
+        from imodelsx.auglinear import fast
+
+        if self.ngrams &gt; 2:
+            raise ValueError(&#34;fast_inference supports ngrams &lt;= 2&#34;)
+        if self.ngram_pooling not in (&#34;sum&#34;, &#34;mean&#34;):
+            raise ValueError(&#34;ngram_pooling must be &#39;sum&#39; or &#39;mean&#39;&#34;)
+        if self.random_state is not None:
+            np.random.seed(self.random_state)
+            torch.manual_seed(self.random_state)
+        X = list(X)
+        self.kind_, y_enc = self._encode_y(y, fit=True)
+        timings = {}
+        t0 = time.time()
+        self.ngrams_list_, counts = fast.count_ngrams(
+            X, self.ngrams, self.all_ngrams or self.ngrams == 1, min_frequency=self.min_frequency)
+        timings[&#34;count_ngrams&#34;] = time.time() - t0
+        if verbose:
+            print(f&#34;{len(self.ngrams_list_):,} distinct n-grams in {len(X):,} training documents&#34;)
+        devices = self.devices or ([f&#34;cuda:{i}&#34; for i in range(torch.cuda.device_count())] or [&#34;cpu&#34;])
+        tok, enc = fast.load_encoder(self.checkpoint, devices[0])
+        t0 = time.time()
+        flat, off = fast.tokenize_strings(tok, self.ngrams_list_, self.embedding_prefix, self.embedding_suffix)
+        timings[&#34;tokenize&#34;] = time.time() - t0
+        if self.finetune is not None:
+            if self.finetune not in (&#34;documents&#34;, &#34;ngram_bags&#34;):
+                raise ValueError(&#34;finetune must be None, &#39;documents&#39; or &#39;ngram_bags&#39;&#34;)
+            if verbose:
+                print(f&#34;fine-tuning {self.checkpoint} on {self.finetune}...&#34;)
+            t0 = time.time()
+            n_out = y_enc.shape[1] if y_enc.ndim == 2 else (len(self.classes_) if self.kind_ == &#34;multiclass&#34; else 1)
+            fast.finetune_encoder(
+                enc, tok, self.kind_, y_enc, texts=X, counts=counts, flat=flat, off=off, mode=self.finetune,
+                pooling=self.embedding_pooling, dim=self.embedding_dim, n_outputs=n_out,
+                prefix=self.embedding_prefix, suffix=self.embedding_suffix,
+                seed=self.random_state or 0, verbose=verbose, **(self.finetune_kwargs or {}))
+            enc.to(torch.bfloat16)
+            timings[&#34;finetune&#34;] = time.time() - t0
+            self.finetune_info_ = fast.finetune_encoder.last_info
+        if verbose:
+            print(&#34;embedding n-grams...&#34;)
+        t0 = time.time()
+        self.ngram_embs_ = fast.embed_ngrams(enc, flat, off, self.embedding_pooling, self.embedding_dim,
+                                             devices=[torch.device(d) for d in devices], verbose=verbose)
+        timings[&#34;embed&#34;] = time.time() - t0
+        del enc, flat, off
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        self._features_train = fast.pool_counts(counts, self.ngram_embs_, mean=self.ngram_pooling == &#34;mean&#34;)
+        self._y_train = y_enc
+        t0 = time.time()
+        self.fit_linear(eval_set=eval_set, verbose=verbose)
+        timings[&#34;fit_linear&#34;] = time.time() - t0
+        self.timings_ = timings
+        return self
+
+    def _encode_y(self, y, fit=False):
+        &#34;&#34;&#34;-&gt; (kind, targets for the linear model: floats, class indices, or a 0/1 matrix).&#34;&#34;&#34;
+        if isinstance(self, RegressorMixin):
+            return &#34;regression&#34;, np.asarray(y, np.float64)
+        y = np.asarray(y)
+        if fit:
+            self.multilabel_ = y.ndim == 2
+            self.classes_ = np.arange(y.shape[1]) if self.multilabel_ else unique_labels(y)
+        if self.multilabel_:
+            return &#34;multilabel&#34;, y.astype(np.float32)
+        idx = np.searchsorted(self.classes_, y)
+        if np.any(idx &gt;= len(self.classes_)) or np.any(self.classes_[np.minimum(idx, len(self.classes_) - 1)] != y):
+            raise ValueError(&#34;eval_set contains labels not seen in training&#34;)
+        return (&#34;binary&#34; if len(self.classes_) == 2 else &#34;multiclass&#34;), idx
+
+    def transform(self, X):
+        &#34;&#34;&#34;(fast_inference) Document features: sum or mean of the embeddings of the document&#39;s training n-grams.&#34;&#34;&#34;
+        from imodelsx.auglinear import fast
+
+        check_is_fitted(self, &#34;ngram_embs_&#34;)
+        counts = fast.count_ngrams(list(X), self.ngrams, self.all_ngrams or self.ngrams == 1, vocab=self._vocab_index())
+        return fast.pool_counts(counts, self.ngram_embs_, mean=self.ngram_pooling == &#34;mean&#34;)
+
+    def _vocab_index(self):
+        if getattr(self, &#34;_vocab_index_&#34;, None) is None:
+            self._vocab_index_ = {g: j for j, g in enumerate(self.ngrams_list_)}
+        return self._vocab_index_
+
+    def fit_linear(self, linear_model=None, eval_set=None, verbose=False):
+        &#34;&#34;&#34;(fast_inference) Refit only the linear model on the stored training features (no LM needed), e.g. to try
+        another linear_model or regularization, then rebuild the n-gram dictionary.&#34;&#34;&#34;
+        from imodelsx.auglinear.fast import fold_blocks
+        from imodelsx.auglinear.fastdict import FastDict
+        from imodelsx.auglinear.linear import TorchLinear
+
+        F = self._features_train
+        self.mu_ = F.mean(0, dtype=np.float64)
+        self.sd_ = F.std(0, dtype=np.float64) + 1e-6
+        Z = ((F - self.mu_) / self.sd_).astype(np.float32)
+        est = linear_model if linear_model is not None else self.linear_model
+        if est is None:
+            est = (RidgeCV() if self.kind_ == &#34;regression&#34; else TorchLinear(kind=&#34;multilabel&#34;)
+                   if self.kind_ == &#34;multilabel&#34; else LogisticRegressionCV())
+        else:
+            est = sklearn.base.clone(est)
+        kw = {}
+        if eval_set is not None and &#34;eval_set&#34; in inspect.signature(est.fit).parameters:
+            cache = getattr(self, &#34;_eval_cache&#34;, None)
+            if cache is None or cache[0] is not eval_set[0]:  # features of the same eval texts are reused
+                cache = (eval_set[0], self.transform(eval_set[0]))
+                self._eval_cache = cache
+            Zv = ((cache[1] - self.mu_) / self.sd_).astype(np.float32)
+            kw[&#34;eval_set&#34;] = (Zv, self._encode_y(eval_set[1])[1])
+        warnings.filterwarnings(&#34;ignore&#34;, category=ConvergenceWarning)
+        est.fit(Z, self._y_train, **kw)
+        self.linear = est
+        W = np.atleast_2d(np.asarray(est.coef_, np.float64))
+        b = np.atleast_1d(np.asarray(est.intercept_, np.float64))
+        coef, const = fold_blocks(self.ngram_embs_, self.mu_, self.sd_, W, b)
+        self.coef_ngrams_ = coef  # [n_ngrams, n_outputs]
+        if getattr(self, &#34;_gram_keys&#34;, None) is None:  # n-gram hashes: computed once, reused by every refit
+            from imodelsx.auglinear.fastdict import gram_keys
+            if any(g.count(&#34; &#34;) &gt; 1 for g in self.ngrams_list_):
+                raise ValueError(&#34;fast_inference supports unigrams and bigrams only (ngrams &lt;= 2)&#34;)
+            self._gram_keys = gram_keys(self.ngrams_list_)
+        self.fastdict_ = FastDict(self.ngrams_list_, coef, const, mean=self.ngram_pooling == &#34;mean&#34;, keys=self._gram_keys)
+        self._coefs_dict_ = None
+        if verbose:
+            print(f&#34;fit {type(est).__name__}; dictionary of {len(self.ngrams_list_):,} n-grams&#34;)
+        return self
+
+    def decision_function(self, X):
+        &#34;&#34;&#34;(fast_inference) Linear scores (logits) from the compiled n-gram dictionary: [n] for regression and binary
+        classification, else [n, n_outputs]. Runs on CPU without the LM.&#34;&#34;&#34;
+        check_is_fitted(self, &#34;fastdict_&#34;)
+        scores, _ = self.fastdict_.score(X if isinstance(X, list) else list(X))
+        return scores[:, 0] if scores.shape[1] == 1 else scores
+
+    @property
+    def coefs_dict_(self):
+        &#34;&#34;&#34;n-gram -&gt; coefficient (a vector for multi-output models).&#34;&#34;&#34;
+        if getattr(self, &#34;_coefs_dict_&#34;, None) is None and hasattr(self, &#34;coef_ngrams_&#34;):
+            c = self.coef_ngrams_[:, 0] if self.coef_ngrams_.shape[1] == 1 else self.coef_ngrams_
+            self._coefs_dict_ = dict(zip(self.ngrams_list_, c))
+        if getattr(self, &#34;_coefs_dict_&#34;, None) is None:
+            raise AttributeError(&#34;coefs_dict_&#34;)
+        return self._coefs_dict_
+
+    @coefs_dict_.setter
+    def coefs_dict_(self, value):
+        self._coefs_dict_ = value
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state[&#34;_vocab_index_&#34;] = None  # rebuilt on demand
+        state[&#34;_eval_cache&#34;] = None
+        state[&#34;_gram_keys&#34;] = None  # n-gram hashes, recomputed on the next refit
+        return state
 
     def _fit_zeroshot(self, model, tokenizer_embeddings, verbose):
         if verbose:
@@ -549,6 +773,36 @@ Ex. {0: 'negative', 1: 'positive'}</dd>
 <dd>'pos_class' or 'difference'</dd>
 <dt><strong><code>prune_stopwords</code></strong></dt>
 <dd>Whether to prune stopwords and ngrams with length &lt; 3</dd>
+<dt><strong><code>fast_inference</code></strong></dt>
+<dd>If True, use the fast n-gram dictionary path (recommended for large datasets): n-grams are words
+(\w+ runs) and single punctuation characters, each distinct training n-gram is embedded once (batched,
+no padding, over all <code>devices</code>), features are standardized, and after fitting the model is compiled into
+a hashed n-gram dictionary (imodelsx.auglinear.fastdict.FastDict) that scores raw text on CPU without the
+LM (about 200 MiB of text per second per core). n-grams unseen in training are dropped at test time.
+Supports ngrams &lt;= 2 and multi-label targets (y as a 0/1 matrix).</dd>
+<dt><strong><code>ngram_pooling</code></strong></dt>
+<dd>(fast_inference) 'sum' of the n-gram embeddings of a document (as in the paper) or 'mean'
+(divided by the number of n-grams; usually better for long documents)</dd>
+<dt><strong><code>embedding_pooling</code></strong></dt>
+<dd>(fast_inference or finetune) how an n-gram's token states become its embedding: 'mean', 'last'
+(last token, e.g. for Qwen3-Embedding) or 'cls'</dd>
+<dt><strong><code>embedding_dim</code></strong></dt>
+<dd>(fast_inference) keep only the first embedding_dim dimensions (Matryoshka embeddings)</dd>
+<dt><strong><code>finetune</code></strong></dt>
+<dd>None, 'documents' or 'ngram_bags': fine-tune the LM on the training labels before embedding the n-grams.
+'documents' trains on whole documents; 'ngram_bags' trains on bags of n-grams sampled from each
+document and averaged, i.e. the Aug-Linear model itself end to end (usually the better choice).
+Only the training data passed to fit is used.</dd>
+<dt><strong><code>finetune_kwargs</code></strong></dt>
+<dd>Options for imodelsx.auglinear.fast.finetune_encoder, e.g. dict(lr=2e-5, epochs=1, batch_size=64,
+bag_size=64, min_steps=600, optimizer='adamw8bit', grad_checkpointing=True)</dd>
+<dt><strong><code>linear_model</code></strong></dt>
+<dd>Estimator fit on the (standardized) document features; it must expose coef_ and intercept_ after fit,
+and may take fit(X, y, eval_set=(X_val, y_val)). Default: LogisticRegressionCV (classification),
+RidgeCV (regression), imodelsx.auglinear.linear.TorchLinear (multi-label). For classification the
+targets it sees are class indices 0..n_classes-1 (multi-label: the 0/1 matrix).</dd>
+<dt><strong><code>devices</code></strong></dt>
+<dd>(fast_inference) torch devices for the LM, e.g. ['cuda:0', 'cuda:1']; default: all visible GPUs, else CPU</dd>
 </dl></div>
 <h3>Ancestors</h3>
 <ul class="hlist">
@@ -562,10 +816,31 @@ Ex. {0: 'negative', 1: 'positive'}</dd>
 <li><a title="imodelsx.auglinear.auglinear.AugLinearClassifier" href="#imodelsx.auglinear.auglinear.AugLinearClassifier">AugLinearClassifier</a></li>
 <li><a title="imodelsx.auglinear.auglinear.AugLinearRegressor" href="#imodelsx.auglinear.auglinear.AugLinearRegressor">AugLinearRegressor</a></li>
 </ul>
+<h3>Instance variables</h3>
+<dl>
+<dt id="imodelsx.auglinear.auglinear.AugLinear.coefs_dict_"><code class="name">prop <span class="ident">coefs_dict_</span></code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">@property
+def coefs_dict_(self):
+    &#34;&#34;&#34;n-gram -&gt; coefficient (a vector for multi-output models).&#34;&#34;&#34;
+    if getattr(self, &#34;_coefs_dict_&#34;, None) is None and hasattr(self, &#34;coef_ngrams_&#34;):
+        c = self.coef_ngrams_[:, 0] if self.coef_ngrams_.shape[1] == 1 else self.coef_ngrams_
+        self._coefs_dict_ = dict(zip(self.ngrams_list_, c))
+    if getattr(self, &#34;_coefs_dict_&#34;, None) is None:
+        raise AttributeError(&#34;coefs_dict_&#34;)
+    return self._coefs_dict_</code></pre>
+</details>
+<div class="desc"><p>n-gram -&gt; coefficient (a vector for multi-output models).</p></div>
+</dd>
+</dl>
 <h3>Methods</h3>
 <dl>
 <dt id="imodelsx.auglinear.auglinear.AugLinear.cache_linear_coefs"><code class="name flex">
-<span>def <span class="ident">cache_linear_coefs</span></span>(<span>self,<br>X: numpy._typing._array_like._Buffer | numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]] | numpy._typing._nested_sequence._NestedSequence[numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]]] | bool | int | float | complex | str | bytes | numpy._typing._nested_sequence._NestedSequence[bool | int | float | complex | str | bytes],<br>model=None,<br>tokenizer_embeddings=None,<br>renormalize_embs_strategy: str = None,<br>batch_size: int = 8,<br>verbose: bool = True,<br>batch_size_embs: int = 512)</span>
+<span>def <span class="ident">cache_linear_coefs</span></span>(<span>self,<br>X: ArrayLike,<br>model=None,<br>tokenizer_embeddings=None,<br>renormalize_embs_strategy: str = None,<br>batch_size: int = 8,<br>verbose: bool = True,<br>batch_size_embs: int = 512)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -669,8 +944,26 @@ batch size to use for calculating embeddings (on gpu at same time)
 batch_size_embs
 batch size to use for number of embeddings stored (on cpu at same time)</p></div>
 </dd>
+<dt id="imodelsx.auglinear.auglinear.AugLinear.decision_function"><code class="name flex">
+<span>def <span class="ident">decision_function</span></span>(<span>self, X)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def decision_function(self, X):
+    &#34;&#34;&#34;(fast_inference) Linear scores (logits) from the compiled n-gram dictionary: [n] for regression and binary
+    classification, else [n, n_outputs]. Runs on CPU without the LM.&#34;&#34;&#34;
+    check_is_fitted(self, &#34;fastdict_&#34;)
+    scores, _ = self.fastdict_.score(X if isinstance(X, list) else list(X))
+    return scores[:, 0] if scores.shape[1] == 1 else scores</code></pre>
+</details>
+<div class="desc"><p>(fast_inference) Linear scores (logits) from the compiled n-gram dictionary: [n] for regression and binary
+classification, else [n, n_outputs]. Runs on CPU without the LM.</p></div>
+</dd>
 <dt id="imodelsx.auglinear.auglinear.AugLinear.fit"><code class="name flex">
-<span>def <span class="ident">fit</span></span>(<span>self,<br>X: numpy._typing._array_like._Buffer | numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]] | numpy._typing._nested_sequence._NestedSequence[numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]]] | bool | int | float | complex | str | bytes | numpy._typing._nested_sequence._NestedSequence[bool | int | float | complex | str | bytes],<br>y: numpy._typing._array_like._Buffer | numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]] | numpy._typing._nested_sequence._NestedSequence[numpy._typing._array_like._SupportsArray[numpy.dtype[typing.Any]]] | bool | int | float | complex | str | bytes | numpy._typing._nested_sequence._NestedSequence[bool | int | float | complex | str | bytes],<br>verbose=True,<br>cache_linear_coefs: bool = True,<br>batch_size: int = 8)</span>
+<span>def <span class="ident">fit</span></span>(<span>self,<br>X: ArrayLike,<br>y: ArrayLike,<br>verbose=True,<br>cache_linear_coefs: bool = True,<br>batch_size: int = 8,<br>eval_set=None)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -684,6 +977,7 @@ batch size to use for number of embeddings stored (on cpu at same time)</p></div
     verbose=True,
     cache_linear_coefs: bool = True,
     batch_size: int = 8,
+    eval_set=None,
 ):
     &#34;&#34;&#34;Extract embeddings then fit linear model
 
@@ -695,7 +989,14 @@ batch size to use for number of embeddings stored (on cpu at same time)</p></div
         Whether to compute and cache linear coefs into self.coefs_dict_
     batch_size, optional
         if not None, batch size to pass while calculating embeddings
+    eval_set, optional
+        (fast_inference) (X_val, y_val), passed on (as features) to a linear_model whose fit takes eval_set,
+        e.g. for early stopping
     &#34;&#34;&#34;
+    if self.fast_inference:
+        return self._fit_fast(X, y, eval_set=eval_set, verbose=verbose)
+    if self.finetune is not None:
+        raise ValueError(&#34;finetune requires fast_inference=True&#34;)
 
     # metadata
     if isinstance(self, ClassifierMixin):
@@ -766,7 +1067,64 @@ batch size to use for number of embeddings stored (on cpu at same time)</p></div
 <dd>Whether to compute and cache linear coefs into self.coefs_dict_</dd>
 <dt><strong><code>batch_size</code></strong>, <strong><code>optional</code></strong></dt>
 <dd>if not None, batch size to pass while calculating embeddings</dd>
+<dt><strong><code>eval_set</code></strong>, <strong><code>optional</code></strong></dt>
+<dd>(fast_inference) (X_val, y_val), passed on (as features) to a linear_model whose fit takes eval_set,
+e.g. for early stopping</dd>
 </dl></div>
+</dd>
+<dt id="imodelsx.auglinear.auglinear.AugLinear.fit_linear"><code class="name flex">
+<span>def <span class="ident">fit_linear</span></span>(<span>self, linear_model=None, eval_set=None, verbose=False)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def fit_linear(self, linear_model=None, eval_set=None, verbose=False):
+    &#34;&#34;&#34;(fast_inference) Refit only the linear model on the stored training features (no LM needed), e.g. to try
+    another linear_model or regularization, then rebuild the n-gram dictionary.&#34;&#34;&#34;
+    from imodelsx.auglinear.fast import fold_blocks
+    from imodelsx.auglinear.fastdict import FastDict
+    from imodelsx.auglinear.linear import TorchLinear
+
+    F = self._features_train
+    self.mu_ = F.mean(0, dtype=np.float64)
+    self.sd_ = F.std(0, dtype=np.float64) + 1e-6
+    Z = ((F - self.mu_) / self.sd_).astype(np.float32)
+    est = linear_model if linear_model is not None else self.linear_model
+    if est is None:
+        est = (RidgeCV() if self.kind_ == &#34;regression&#34; else TorchLinear(kind=&#34;multilabel&#34;)
+               if self.kind_ == &#34;multilabel&#34; else LogisticRegressionCV())
+    else:
+        est = sklearn.base.clone(est)
+    kw = {}
+    if eval_set is not None and &#34;eval_set&#34; in inspect.signature(est.fit).parameters:
+        cache = getattr(self, &#34;_eval_cache&#34;, None)
+        if cache is None or cache[0] is not eval_set[0]:  # features of the same eval texts are reused
+            cache = (eval_set[0], self.transform(eval_set[0]))
+            self._eval_cache = cache
+        Zv = ((cache[1] - self.mu_) / self.sd_).astype(np.float32)
+        kw[&#34;eval_set&#34;] = (Zv, self._encode_y(eval_set[1])[1])
+    warnings.filterwarnings(&#34;ignore&#34;, category=ConvergenceWarning)
+    est.fit(Z, self._y_train, **kw)
+    self.linear = est
+    W = np.atleast_2d(np.asarray(est.coef_, np.float64))
+    b = np.atleast_1d(np.asarray(est.intercept_, np.float64))
+    coef, const = fold_blocks(self.ngram_embs_, self.mu_, self.sd_, W, b)
+    self.coef_ngrams_ = coef  # [n_ngrams, n_outputs]
+    if getattr(self, &#34;_gram_keys&#34;, None) is None:  # n-gram hashes: computed once, reused by every refit
+        from imodelsx.auglinear.fastdict import gram_keys
+        if any(g.count(&#34; &#34;) &gt; 1 for g in self.ngrams_list_):
+            raise ValueError(&#34;fast_inference supports unigrams and bigrams only (ngrams &lt;= 2)&#34;)
+        self._gram_keys = gram_keys(self.ngrams_list_)
+    self.fastdict_ = FastDict(self.ngrams_list_, coef, const, mean=self.ngram_pooling == &#34;mean&#34;, keys=self._gram_keys)
+    self._coefs_dict_ = None
+    if verbose:
+        print(f&#34;fit {type(est).__name__}; dictionary of {len(self.ngrams_list_):,} n-grams&#34;)
+    return self</code></pre>
+</details>
+<div class="desc"><p>(fast_inference) Refit only the linear model on the stored training features (no LM needed), e.g. to try
+another linear_model or regularization, then rebuild the n-gram dictionary.</p></div>
 </dd>
 <dt id="imodelsx.auglinear.auglinear.AugLinear.predict"><code class="name flex">
 <span>def <span class="ident">predict</span></span>(<span>self, X, warn=True)</span>
@@ -782,15 +1140,24 @@ batch size to use for number of embeddings stored (on cpu at same time)</p></div
     &#34;&#34;&#34;
 
     check_is_fitted(self)
-    preds = self._predict_cached(X, warn=warn)
+    if self.fast_inference:
+        scores = self.decision_function(X)
+        if isinstance(self, RegressorMixin):
+            return scores
+        if self.multilabel_:
+            return (scores &gt; 0).astype(int)
+        if scores.ndim == 1:
+            return self.classes_[(scores &gt; 0).astype(int)]
+        return self.classes_[np.argmax(scores, axis=1)]
+    preds = self._predict_cached(X, warn=warn) + self.linear.intercept_
     if isinstance(self, RegressorMixin):
         return preds
     elif isinstance(self, ClassifierMixin):
         # multiclass classification
         if preds.ndim &gt; 1:
-            return np.argmax(preds, axis=1)
+            return self.classes_[np.argmax(preds, axis=1)]
         else:
-            return (preds + self.linear.intercept_ &gt; 0).astype(int)</code></pre>
+            return self.classes_[(preds &gt; 0).astype(int)]</code></pre>
 </details>
 <div class="desc"><p>For regression returns continuous output.
 For classification, returns discrete output.</p></div>
@@ -807,10 +1174,15 @@ For classification, returns discrete output.</p></div>
     if not isinstance(self, ClassifierMixin):
         raise Exception(&#34;predict_proba only available for Classifier&#34;)
     check_is_fitted(self)
-    preds = self._predict_cached(X, warn=warn)
-    if preds.ndim == 1 or preds.shape[1] == 1:
-        logits = np.vstack(
-            (1 - preds.squeeze(), preds.squeeze())).transpose()
+    if self.fast_inference:
+        scores = self.decision_function(X)
+        if self.multilabel_:
+            return 1 / (1 + np.exp(-scores))
+        preds = scores
+    else:
+        preds = self._predict_cached(X, warn=warn) + self.linear.intercept_
+    if preds.ndim == 1:
+        logits = np.column_stack((np.zeros(len(preds)), preds))
     else:  # multiclass classification
         logits = preds
     return softmax(logits, axis=1)</code></pre>
@@ -818,7 +1190,7 @@ For classification, returns discrete output.</p></div>
 <div class="desc"></div>
 </dd>
 <dt id="imodelsx.auglinear.auglinear.AugLinear.set_fit_request"><code class="name flex">
-<span>def <span class="ident">set_fit_request</span></span>(<span>self: <a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a>,<br>*,<br>batch_size: bool | str | None = '$UNCHANGED$',<br>cache_linear_coefs: bool | str | None = '$UNCHANGED$',<br>verbose: bool | str | None = '$UNCHANGED$') ‑> <a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a></span>
+<span>def <span class="ident">set_fit_request</span></span>(<span>self: <a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a>,<br>*,<br>batch_size: bool | str | None = '$UNCHANGED$',<br>cache_linear_coefs: bool | str | None = '$UNCHANGED$',<br>eval_set: bool | str | None = '$UNCHANGED$',<br>verbose: bool | str | None = '$UNCHANGED$') ‑> <a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a></span>
 </code></dt>
 <dd>
 <details class="source">
@@ -873,46 +1245,52 @@ For classification, returns discrete output.</p></div>
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>fit</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
-
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;fit&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;fit&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    batch_size : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;batch\_size&lt;/code&gt; parameter in &lt;code&gt;fit&lt;/code&gt;.
-
-    cache_linear_coefs : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;cache\_linear\_coefs&lt;/code&gt; parameter in &lt;code&gt;fit&lt;/code&gt;.
-
-    verbose : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;verbose&lt;/code&gt; parameter in &lt;code&gt;fit&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>fit</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>fit</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>batch_size</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>batch_size</code> parameter in <code>fit</code>.</dd>
+<dt><strong><code>cache_linear_coefs</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>cache_linear_coefs</code> parameter in <code>fit</code>.</dd>
+<dt><strong><code>eval_set</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>eval_set</code> parameter in <code>fit</code>.</dd>
+<dt><strong><code>verbose</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>verbose</code> parameter in <code>fit</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
 </dd>
 <dt id="imodelsx.auglinear.auglinear.AugLinear.set_predict_proba_request"><code class="name flex">
 <span>def <span class="ident">set_predict_proba_request</span></span>(<span>self: <a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a>,<br>*,<br>warn: bool | str | None = '$UNCHANGED$') ‑> <a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a></span>
@@ -970,40 +1348,43 @@ For classification, returns discrete output.</p></div>
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>predict_proba</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
-
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;predict\_proba&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;predict\_proba&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    warn : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;warn&lt;/code&gt; parameter in &lt;code&gt;predict\_proba&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>predict_proba</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>predict_proba</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>warn</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>warn</code> parameter in <code>predict_proba</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
 </dd>
 <dt id="imodelsx.auglinear.auglinear.AugLinear.set_predict_request"><code class="name flex">
 <span>def <span class="ident">set_predict_request</span></span>(<span>self: <a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a>,<br>*,<br>warn: bool | str | None = '$UNCHANGED$') ‑> <a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a></span>
@@ -1061,46 +1442,67 @@ For classification, returns discrete output.</p></div>
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>predict</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>predict</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>predict</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>warn</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>warn</code> parameter in <code>predict</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
+</dd>
+<dt id="imodelsx.auglinear.auglinear.AugLinear.transform"><code class="name flex">
+<span>def <span class="ident">transform</span></span>(<span>self, X)</span>
+</code></dt>
+<dd>
+<details class="source">
+<summary>
+<span>Expand source code</span>
+</summary>
+<pre><code class="python">def transform(self, X):
+    &#34;&#34;&#34;(fast_inference) Document features: sum or mean of the embeddings of the document&#39;s training n-grams.&#34;&#34;&#34;
+    from imodelsx.auglinear import fast
 
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;predict&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;predict&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    warn : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;warn&lt;/code&gt; parameter in &lt;code&gt;predict&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+    check_is_fitted(self, &#34;ngram_embs_&#34;)
+    counts = fast.count_ngrams(list(X), self.ngrams, self.all_ngrams or self.ngrams == 1, vocab=self._vocab_index())
+    return fast.pool_counts(counts, self.ngram_embs_, mean=self.ngram_pooling == &#34;mean&#34;)</code></pre>
+</details>
+<div class="desc"><p>(fast_inference) Document features: sum or mean of the embeddings of the document's training n-grams.</p></div>
 </dd>
 </dl>
 </dd>
 <dt id="imodelsx.auglinear.auglinear.AugLinearClassifier"><code class="flex name class">
 <span>class <span class="ident">AugLinearClassifier</span></span>
-<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>ngrams: int = 2,<br>all_ngrams: bool = False,<br>min_frequency: int = 1,<br>tokenizer_ngrams=None,<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>fit_with_ngram_decomposition=True,<br>embedding_prefix='Represent the short phrase for sentiment classification: ',<br>embedding_suffix='',<br>embedding_ngram_strategy='mean',<br>zeroshot_class_dict: Dict[int, str] = None,<br>zeroshot_strategy: str = 'pos_class',<br>prune_stopwords: bool = False)</span>
+<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>ngrams: int = 2,<br>all_ngrams: bool = False,<br>min_frequency: int = 1,<br>tokenizer_ngrams=None,<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>fit_with_ngram_decomposition=True,<br>embedding_prefix='Represent the short phrase for sentiment classification: ',<br>embedding_suffix='',<br>embedding_ngram_strategy='mean',<br>zeroshot_class_dict: Dict[int, str] = None,<br>zeroshot_strategy: str = 'pos_class',<br>prune_stopwords: bool = False,<br>fast_inference: bool = False,<br>ngram_pooling: str = 'sum',<br>embedding_pooling: str = 'mean',<br>embedding_dim: int = None,<br>finetune: str = None,<br>finetune_kwargs: dict = None,<br>linear_model=None,<br>devices=None)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -1185,6 +1587,36 @@ Ex. {0: 'negative', 1: 'positive'}</dd>
 <dd>'pos_class' or 'difference'</dd>
 <dt><strong><code>prune_stopwords</code></strong></dt>
 <dd>Whether to prune stopwords and ngrams with length &lt; 3</dd>
+<dt><strong><code>fast_inference</code></strong></dt>
+<dd>If True, use the fast n-gram dictionary path (recommended for large datasets): n-grams are words
+(\w+ runs) and single punctuation characters, each distinct training n-gram is embedded once (batched,
+no padding, over all <code>devices</code>), features are standardized, and after fitting the model is compiled into
+a hashed n-gram dictionary (imodelsx.auglinear.fastdict.FastDict) that scores raw text on CPU without the
+LM (about 200 MiB of text per second per core). n-grams unseen in training are dropped at test time.
+Supports ngrams &lt;= 2 and multi-label targets (y as a 0/1 matrix).</dd>
+<dt><strong><code>ngram_pooling</code></strong></dt>
+<dd>(fast_inference) 'sum' of the n-gram embeddings of a document (as in the paper) or 'mean'
+(divided by the number of n-grams; usually better for long documents)</dd>
+<dt><strong><code>embedding_pooling</code></strong></dt>
+<dd>(fast_inference or finetune) how an n-gram's token states become its embedding: 'mean', 'last'
+(last token, e.g. for Qwen3-Embedding) or 'cls'</dd>
+<dt><strong><code>embedding_dim</code></strong></dt>
+<dd>(fast_inference) keep only the first embedding_dim dimensions (Matryoshka embeddings)</dd>
+<dt><strong><code>finetune</code></strong></dt>
+<dd>None, 'documents' or 'ngram_bags': fine-tune the LM on the training labels before embedding the n-grams.
+'documents' trains on whole documents; 'ngram_bags' trains on bags of n-grams sampled from each
+document and averaged, i.e. the Aug-Linear model itself end to end (usually the better choice).
+Only the training data passed to fit is used.</dd>
+<dt><strong><code>finetune_kwargs</code></strong></dt>
+<dd>Options for imodelsx.auglinear.fast.finetune_encoder, e.g. dict(lr=2e-5, epochs=1, batch_size=64,
+bag_size=64, min_steps=600, optimizer='adamw8bit', grad_checkpointing=True)</dd>
+<dt><strong><code>linear_model</code></strong></dt>
+<dd>Estimator fit on the (standardized) document features; it must expose coef_ and intercept_ after fit,
+and may take fit(X, y, eval_set=(X_val, y_val)). Default: LogisticRegressionCV (classification),
+RidgeCV (regression), imodelsx.auglinear.linear.TorchLinear (multi-label). For classification the
+targets it sees are class indices 0..n_classes-1 (multi-label: the 0/1 matrix).</dd>
+<dt><strong><code>devices</code></strong></dt>
+<dd>(fast_inference) torch devices for the LM, e.g. ['cuda:0', 'cuda:1']; default: all visible GPUs, else CPU</dd>
 </dl></div>
 <h3>Ancestors</h3>
 <ul class="hlist">
@@ -1253,40 +1685,43 @@ Ex. {0: 'negative', 1: 'positive'}</dd>
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>score</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
-
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;score&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;score&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    sample_weight : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;sample\_weight&lt;/code&gt; parameter in &lt;code&gt;score&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>score</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>score</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>sample_weight</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>sample_weight</code> parameter in <code>score</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
 </dd>
 </dl>
 <h3>Inherited members</h3>
@@ -1294,18 +1729,22 @@ Ex. {0: 'negative', 1: 'positive'}</dd>
 <li><code><b><a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a></b></code>:
 <ul class="hlist">
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.cache_linear_coefs" href="#imodelsx.auglinear.auglinear.AugLinear.cache_linear_coefs">cache_linear_coefs</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.coefs_dict_" href="#imodelsx.auglinear.auglinear.AugLinear.coefs_dict_">coefs_dict_</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.decision_function" href="#imodelsx.auglinear.auglinear.AugLinear.decision_function">decision_function</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.fit" href="#imodelsx.auglinear.auglinear.AugLinear.fit">fit</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.fit_linear" href="#imodelsx.auglinear.auglinear.AugLinear.fit_linear">fit_linear</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.predict" href="#imodelsx.auglinear.auglinear.AugLinear.predict">predict</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.set_fit_request" href="#imodelsx.auglinear.auglinear.AugLinear.set_fit_request">set_fit_request</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.set_predict_proba_request" href="#imodelsx.auglinear.auglinear.AugLinear.set_predict_proba_request">set_predict_proba_request</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.set_predict_request" href="#imodelsx.auglinear.auglinear.AugLinear.set_predict_request">set_predict_request</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.transform" href="#imodelsx.auglinear.auglinear.AugLinear.transform">transform</a></code></li>
 </ul>
 </li>
 </ul>
 </dd>
 <dt id="imodelsx.auglinear.auglinear.AugLinearRegressor"><code class="flex name class">
 <span>class <span class="ident">AugLinearRegressor</span></span>
-<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>ngrams: int = 2,<br>all_ngrams: bool = False,<br>min_frequency: int = 1,<br>tokenizer_ngrams=None,<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>fit_with_ngram_decomposition=True,<br>embedding_prefix='Represent the short phrase for sentiment classification: ',<br>embedding_suffix='',<br>embedding_ngram_strategy='mean',<br>zeroshot_class_dict: Dict[int, str] = None,<br>zeroshot_strategy: str = 'pos_class',<br>prune_stopwords: bool = False)</span>
+<span>(</span><span>checkpoint: str = 'bert-base-uncased',<br>layer: str = 'last_hidden_state',<br>ngrams: int = 2,<br>all_ngrams: bool = False,<br>min_frequency: int = 1,<br>tokenizer_ngrams=None,<br>random_state=None,<br>normalize_embs=False,<br>cache_embs_dir: str = None,<br>fit_with_ngram_decomposition=True,<br>embedding_prefix='Represent the short phrase for sentiment classification: ',<br>embedding_suffix='',<br>embedding_ngram_strategy='mean',<br>zeroshot_class_dict: Dict[int, str] = None,<br>zeroshot_strategy: str = 'pos_class',<br>prune_stopwords: bool = False,<br>fast_inference: bool = False,<br>ngram_pooling: str = 'sum',<br>embedding_pooling: str = 'mean',<br>embedding_dim: int = None,<br>finetune: str = None,<br>finetune_kwargs: dict = None,<br>linear_model=None,<br>devices=None)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -1390,6 +1829,36 @@ Ex. {0: 'negative', 1: 'positive'}</dd>
 <dd>'pos_class' or 'difference'</dd>
 <dt><strong><code>prune_stopwords</code></strong></dt>
 <dd>Whether to prune stopwords and ngrams with length &lt; 3</dd>
+<dt><strong><code>fast_inference</code></strong></dt>
+<dd>If True, use the fast n-gram dictionary path (recommended for large datasets): n-grams are words
+(\w+ runs) and single punctuation characters, each distinct training n-gram is embedded once (batched,
+no padding, over all <code>devices</code>), features are standardized, and after fitting the model is compiled into
+a hashed n-gram dictionary (imodelsx.auglinear.fastdict.FastDict) that scores raw text on CPU without the
+LM (about 200 MiB of text per second per core). n-grams unseen in training are dropped at test time.
+Supports ngrams &lt;= 2 and multi-label targets (y as a 0/1 matrix).</dd>
+<dt><strong><code>ngram_pooling</code></strong></dt>
+<dd>(fast_inference) 'sum' of the n-gram embeddings of a document (as in the paper) or 'mean'
+(divided by the number of n-grams; usually better for long documents)</dd>
+<dt><strong><code>embedding_pooling</code></strong></dt>
+<dd>(fast_inference or finetune) how an n-gram's token states become its embedding: 'mean', 'last'
+(last token, e.g. for Qwen3-Embedding) or 'cls'</dd>
+<dt><strong><code>embedding_dim</code></strong></dt>
+<dd>(fast_inference) keep only the first embedding_dim dimensions (Matryoshka embeddings)</dd>
+<dt><strong><code>finetune</code></strong></dt>
+<dd>None, 'documents' or 'ngram_bags': fine-tune the LM on the training labels before embedding the n-grams.
+'documents' trains on whole documents; 'ngram_bags' trains on bags of n-grams sampled from each
+document and averaged, i.e. the Aug-Linear model itself end to end (usually the better choice).
+Only the training data passed to fit is used.</dd>
+<dt><strong><code>finetune_kwargs</code></strong></dt>
+<dd>Options for imodelsx.auglinear.fast.finetune_encoder, e.g. dict(lr=2e-5, epochs=1, batch_size=64,
+bag_size=64, min_steps=600, optimizer='adamw8bit', grad_checkpointing=True)</dd>
+<dt><strong><code>linear_model</code></strong></dt>
+<dd>Estimator fit on the (standardized) document features; it must expose coef_ and intercept_ after fit,
+and may take fit(X, y, eval_set=(X_val, y_val)). Default: LogisticRegressionCV (classification),
+RidgeCV (regression), imodelsx.auglinear.linear.TorchLinear (multi-label). For classification the
+targets it sees are class indices 0..n_classes-1 (multi-label: the 0/1 matrix).</dd>
+<dt><strong><code>devices</code></strong></dt>
+<dd>(fast_inference) torch devices for the LM, e.g. ['cuda:0', 'cuda:1']; default: all visible GPUs, else CPU</dd>
 </dl></div>
 <h3>Ancestors</h3>
 <ul class="hlist">
@@ -1458,40 +1927,43 @@ Ex. {0: 'negative', 1: 'positive'}</dd>
     return _instance</code></pre>
 </details>
 <div class="desc"><p>Configure whether metadata should be requested to be passed to the <code>score</code> method.</p>
-<pre><code>    Note that this method is only relevant when this estimator is used as a
-    sub-estimator within a :term:`meta-estimator` and metadata routing is enabled
-    with ``enable_metadata_routing=True`` (see :func:&lt;code&gt;sklearn.set\_config&lt;/code&gt;).
-    Please check the :ref:`User Guide &lt;metadata_routing&gt;` on how the routing
-    mechanism works.
-
-    The options for each parameter are:
-
-    - &lt;code&gt;True&lt;/code&gt;: metadata is requested, and passed to &lt;code&gt;score&lt;/code&gt; if provided. The request is ignored if metadata is not provided.
-
-    - &lt;code&gt;False&lt;/code&gt;: metadata is not requested and the meta-estimator will not pass it to &lt;code&gt;score&lt;/code&gt;.
-
-    - &lt;code&gt;None&lt;/code&gt;: metadata is not requested, and the meta-estimator will raise an error if the user provides it.
-
-    - &lt;code&gt;str&lt;/code&gt;: metadata should be passed to the meta-estimator with this given alias instead of the original name.
-
-    The default (&lt;code&gt;sklearn.utils.metadata\_routing.UNCHANGED&lt;/code&gt;) retains the
-    existing request. This allows you to change the request for some
-    parameters and not others.
-
-    !!! versionadded "Added in version:&amp;ensp;1.3"
-
-
-
-    Parameters
-    ----------
-    sample_weight : str, True, False, or None,                     default=sklearn.utils.metadata_routing.UNCHANGED
-        Metadata routing for &lt;code&gt;sample\_weight&lt;/code&gt; parameter in &lt;code&gt;score&lt;/code&gt;.
-
-    Returns
-    -------
-    self : object
-        The updated object.
-</code></pre></div>
+<p>Note that this method is only relevant when this estimator is used as a
+sub-estimator within a :term:<code>meta-estimator</code> and metadata routing is enabled
+with <code>enable_metadata_routing=True</code> (see :func:<code>sklearn.set_config</code>).
+Please check the :ref:<code>User Guide &lt;metadata_routing&gt;</code> on how the routing
+mechanism works.</p>
+<p>The options for each parameter are:</p>
+<ul>
+<li>
+<p><code>True</code>: metadata is requested, and passed to <code>score</code> if provided. The request is ignored if metadata is not provided.</p>
+</li>
+<li>
+<p><code>False</code>: metadata is not requested and the meta-estimator will not pass it to <code>score</code>.</p>
+</li>
+<li>
+<p><code>None</code>: metadata is not requested, and the meta-estimator will raise an error if the user provides it.</p>
+</li>
+<li>
+<p><code>str</code>: metadata should be passed to the meta-estimator with this given alias instead of the original name.</p>
+</li>
+</ul>
+<p>The default (<code>sklearn.utils.metadata_routing.UNCHANGED</code>) retains the
+existing request. This allows you to change the request for some
+parameters and not others.</p>
+<div class="admonition versionadded">
+<p class="admonition-title">Added in version:&ensp;1.3</p>
+</div>
+<h2 id="parameters">Parameters</h2>
+<dl>
+<dt><strong><code>sample_weight</code></strong> :&ensp;<code>str, True, False,</code> or <code>None</code>,
+default=<code>sklearn.utils.metadata_routing.UNCHANGED</code></dt>
+<dd>Metadata routing for <code>sample_weight</code> parameter in <code>score</code>.</dd>
+</dl>
+<h2 id="returns">Returns</h2>
+<dl>
+<dt><strong><code>self</code></strong> :&ensp;<code>object</code></dt>
+<dd>The updated object.</dd>
+</dl></div>
 </dd>
 </dl>
 <h3>Inherited members</h3>
@@ -1499,11 +1971,15 @@ Ex. {0: 'negative', 1: 'positive'}</dd>
 <li><code><b><a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a></b></code>:
 <ul class="hlist">
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.cache_linear_coefs" href="#imodelsx.auglinear.auglinear.AugLinear.cache_linear_coefs">cache_linear_coefs</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.coefs_dict_" href="#imodelsx.auglinear.auglinear.AugLinear.coefs_dict_">coefs_dict_</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.decision_function" href="#imodelsx.auglinear.auglinear.AugLinear.decision_function">decision_function</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.fit" href="#imodelsx.auglinear.auglinear.AugLinear.fit">fit</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.fit_linear" href="#imodelsx.auglinear.auglinear.AugLinear.fit_linear">fit_linear</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.predict" href="#imodelsx.auglinear.auglinear.AugLinear.predict">predict</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.set_fit_request" href="#imodelsx.auglinear.auglinear.AugLinear.set_fit_request">set_fit_request</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.set_predict_proba_request" href="#imodelsx.auglinear.auglinear.AugLinear.set_predict_proba_request">set_predict_proba_request</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.set_predict_request" href="#imodelsx.auglinear.auglinear.AugLinear.set_predict_request">set_predict_request</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.transform" href="#imodelsx.auglinear.auglinear.AugLinear.transform">transform</a></code></li>
 </ul>
 </li>
 </ul>
@@ -1527,12 +2003,16 @@ Ex. {0: 'negative', 1: 'positive'}</dd>
 <h4><code><a title="imodelsx.auglinear.auglinear.AugLinear" href="#imodelsx.auglinear.auglinear.AugLinear">AugLinear</a></code></h4>
 <ul class="">
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.cache_linear_coefs" href="#imodelsx.auglinear.auglinear.AugLinear.cache_linear_coefs">cache_linear_coefs</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.coefs_dict_" href="#imodelsx.auglinear.auglinear.AugLinear.coefs_dict_">coefs_dict_</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.decision_function" href="#imodelsx.auglinear.auglinear.AugLinear.decision_function">decision_function</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.fit" href="#imodelsx.auglinear.auglinear.AugLinear.fit">fit</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.fit_linear" href="#imodelsx.auglinear.auglinear.AugLinear.fit_linear">fit_linear</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.predict" href="#imodelsx.auglinear.auglinear.AugLinear.predict">predict</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.predict_proba" href="#imodelsx.auglinear.auglinear.AugLinear.predict_proba">predict_proba</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.set_fit_request" href="#imodelsx.auglinear.auglinear.AugLinear.set_fit_request">set_fit_request</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.set_predict_proba_request" href="#imodelsx.auglinear.auglinear.AugLinear.set_predict_proba_request">set_predict_proba_request</a></code></li>
 <li><code><a title="imodelsx.auglinear.auglinear.AugLinear.set_predict_request" href="#imodelsx.auglinear.auglinear.AugLinear.set_predict_request">set_predict_request</a></code></li>
+<li><code><a title="imodelsx.auglinear.auglinear.AugLinear.transform" href="#imodelsx.auglinear.auglinear.AugLinear.transform">transform</a></code></li>
 </ul>
 </li>
 <li>

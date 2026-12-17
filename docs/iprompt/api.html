@@ -452,7 +452,7 @@ if n_shots &gt; 1, this many data_points are created by recombining n_shots numb
 <div class="desc"></div>
 </dd>
 <dt id="imodelsx.iprompt.api.run_iprompt_api"><code class="name flex">
-<span>def <span class="ident">run_iprompt_api</span></span>(<span>r: Dict[str, List],<br>input_strs: List[str],<br>output_strs: List[str],<br>model: <a title="imodelsx.iprompt.utils.PrefixModel" href="utils.html#imodelsx.iprompt.utils.PrefixModel">PrefixModel</a>,<br>tokenizer: transformers.tokenization_utils.PreTrainedTokenizer,<br>llm_api: str,<br>save_dir: str = 'results',<br>lr: float = 0.0001,<br>batch_size: int = 64,<br>max_length: int = 128,<br>n_epochs: int = 100,<br>n_shots: int = 1,<br>single_shot_loss: bool = True,<br>accum_grad_over_epoch: bool = False,<br>max_n_datapoints: int = 10000,<br>max_n_steps: int = 10000,<br>epoch_save_interval: int = 1,<br>mask_possible_answers: bool = False,<br>verbose: int = 0)</span>
+<span>def <span class="ident">run_iprompt_api</span></span>(<span>r: Dict[str, List],<br>input_strs: List[str],<br>output_strs: List[str],<br>model: <a title="imodelsx.iprompt.utils.PrefixModel" href="utils.html#imodelsx.iprompt.utils.PrefixModel">PrefixModel</a>,<br>tokenizer: transformers.tokenization_python.PythonBackend,<br>llm_api: str,<br>save_dir: str = 'results',<br>lr: float = 0.0001,<br>batch_size: int = 64,<br>max_length: int = 128,<br>n_epochs: int = 100,<br>n_shots: int = 1,<br>single_shot_loss: bool = True,<br>accum_grad_over_epoch: bool = False,<br>max_n_datapoints: int = 10000,<br>max_n_steps: int = 10000,<br>epoch_save_interval: int = 1,<br>mask_possible_answers: bool = False,<br>verbose: int = 0)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -672,7 +672,7 @@ if n_shots &gt; 1, this many data_points are created by recombining n_shots numb
 dictionary of things to save</p></div>
 </dd>
 <dt id="imodelsx.iprompt.api.run_iprompt_local"><code class="name flex">
-<span>def <span class="ident">run_iprompt_local</span></span>(<span>r: Dict[str, List],<br>input_strs: List[str],<br>output_strs: List[str],<br>model: <a title="imodelsx.iprompt.utils.PrefixModel" href="utils.html#imodelsx.iprompt.utils.PrefixModel">PrefixModel</a>,<br>tokenizer: transformers.tokenization_utils.PreTrainedTokenizer,<br>save_dir: str = 'results',<br>lr: float = 0.0001,<br>batch_size: int = 64,<br>max_length: int = 128,<br>n_epochs: int = 100,<br>n_shots: int = 1,<br>single_shot_loss: bool = True,<br>accum_grad_over_epoch: bool = False,<br>max_n_datapoints: int = 10000,<br>max_n_steps: int = 10000,<br>epoch_save_interval: int = 1,<br>mask_possible_answers: bool = False,<br>verbose: int = 0)</span>
+<span>def <span class="ident">run_iprompt_local</span></span>(<span>r: Dict[str, List],<br>input_strs: List[str],<br>output_strs: List[str],<br>model: <a title="imodelsx.iprompt.utils.PrefixModel" href="utils.html#imodelsx.iprompt.utils.PrefixModel">PrefixModel</a>,<br>tokenizer: transformers.tokenization_python.PythonBackend,<br>save_dir: str = 'results',<br>lr: float = 0.0001,<br>batch_size: int = 64,<br>max_length: int = 128,<br>n_epochs: int = 100,<br>n_shots: int = 1,<br>single_shot_loss: bool = True,<br>accum_grad_over_epoch: bool = False,<br>max_n_datapoints: int = 10000,<br>max_n_steps: int = 10000,<br>epoch_save_interval: int = 1,<br>mask_possible_answers: bool = False,<br>verbose: int = 0)</span>
 </code></dt>
 <dd>
 <details class="source">

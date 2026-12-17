@@ -1,0 +1,133 @@
+import pickle
+
+import numpy as np
+import pytest
+from transformers import BertConfig, BertModel, BertTokenizer
+
+from imodelsx import AugLinearClassifier, AugLinearRegressor
+from imodelsx.auglinear.fastdict import FastDict, doc_ngrams, fold, reference, to_buffer
+from imodelsx.auglinear.linear import TorchLinear
+
+TEXTS = [
+    "good movie, great film!", "bad film; awful movie.", "good good film", "an awful, bad movie",
+    "Ünïcödé wörds and naïve café", "日本語のテキスト and English", "emoji 😀 here", "tabs\tand\nnewlines  x",
+    "", "  ", "x", "a_b c-d e.f", "combining é marks", "किताब hindi",
+]
+
+
+@pytest.fixture(scope="module")
+def tiny_checkpoint(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("tiny")
+    vocab = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "good", "bad", "movie", "film", "great", "awful", ",", "!"]
+    (tmp_path / "vocab.txt").write_text("\n".join(vocab))
+    BertTokenizer(vocab_file=str(tmp_path / "vocab.txt"), model_max_length=32).save_pretrained(tmp_path)
+    BertModel(BertConfig(vocab_size=len(vocab), hidden_size=16, num_hidden_layers=1, num_attention_heads=2,
+                         intermediate_size=32, max_position_embeddings=64)).save_pretrained(tmp_path)
+    return str(tmp_path)
+
+
+@pytest.mark.parametrize("mean", [True, False])
+def test_fastdict_matches_reference(mean):
+    rng = np.random.default_rng(0)
+    grams = sorted({g for t in TEXTS[::2] for g in doc_ngrams(t, 2)})
+    coef = rng.standard_normal((len(grams), 3)).astype(np.float32)
+    const = rng.standard_normal(3).astype(np.float32)
+    fd = FastDict(grams, coef, const, mean=mean)
+    ref, nref = reference(TEXTS, grams, coef, const, mean=mean)
+    for out, n in (fd.score(TEXTS), fd.score_bytes(*to_buffer(TEXTS))):
+        np.testing.assert_array_equal(n, nref)
+        np.testing.assert_allclose(out, ref, rtol=1e-5, atol=1e-5)
+
+
+def test_fold():
+    rng = np.random.default_rng(1)
+    E = rng.standard_normal((50, 8)).astype(np.float32)
+    mu, sd = rng.standard_normal(8), rng.random(8) + 0.5
+    W, b = rng.standard_normal((3, 8)), rng.standard_normal(3)
+    coef, const = fold(E, mu, sd, W, b)
+    g = rng.integers(0, 50, 7)
+    np.testing.assert_allclose(coef[g].mean(0) + const, W @ ((E[g].mean(0) - mu) / sd) + b, rtol=1e-4, atol=1e-4)
+
+
+def _check_scores(m, X):
+    """Compiled-dictionary scores equal the linear model applied to the standardized features."""
+    Z = (m.transform(X) - m.mu_) / m.sd_
+    W, b = np.atleast_2d(m.linear.coef_), np.atleast_1d(m.linear.intercept_)
+    expected = Z @ W.T + b
+    np.testing.assert_allclose(m.decision_function(X).reshape(len(X), -1), expected, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("pooling", ["sum", "mean"])
+def test_fast_classifier_binary(tiny_checkpoint, pooling):
+    X = TEXTS[:4] * 5
+    y = np.tile([1, 0, 1, 0], 5)
+    m = AugLinearClassifier(checkpoint=tiny_checkpoint, ngrams=2, all_ngrams=True, fast_inference=True,
+                            ngram_pooling=pooling, embedding_prefix="", devices=["cpu"])
+    m.fit(X, y, verbose=False)
+    _check_scores(m, X)
+    p = m.predict_proba(X)
+    assert p.shape == (len(X), 2)
+    np.testing.assert_array_equal(m.predict(X), m.classes_[p.argmax(1)])
+    assert "good" in m.coefs_dict_
+    m2 = pickle.loads(pickle.dumps(m))
+    np.testing.assert_allclose(m2.predict_proba(X), p)
+
+
+def test_fast_multiclass_multilabel_regression(tiny_checkpoint):
+    X = TEXTS[:4] * 5
+    kw = dict(checkpoint=tiny_checkpoint, ngrams=2, all_ngrams=True, fast_inference=True, ngram_pooling="mean",
+              embedding_prefix="", devices=["cpu"])
+    y = np.tile(["a", "b", "c", "b"], 5)
+    m = AugLinearClassifier(**kw).fit(X, y, verbose=False)
+    _check_scores(m, X)
+    assert set(m.predict(X)) <= set("abc") and m.predict_proba(X).shape == (len(X), 3)
+
+    Y = np.tile([[1, 0], [0, 1], [1, 1], [0, 0]], (5, 1))
+    m = AugLinearClassifier(**kw, linear_model=TorchLinear(max_epochs=20)).fit(
+        X, Y, verbose=False, eval_set=(X[:4], Y[:4]))
+    _check_scores(m, X)
+    assert m.predict(X).shape == Y.shape and m.predict_proba(X).shape == Y.shape
+
+    r = AugLinearRegressor(**kw).fit(X, np.tile([3.0, 5.0, 3.5, 4.0], 5), verbose=False)
+    _check_scores(r, X)
+    assert r.predict(X).shape == (len(X),)
+
+
+@pytest.mark.parametrize("mode", ["ngram_bags", "documents"])
+def test_fast_finetune(tiny_checkpoint, mode):
+    X = TEXTS[:4] * 5
+    y = np.tile([1, 0, 1, 0], 5)
+    m = AugLinearClassifier(checkpoint=tiny_checkpoint, ngrams=2, all_ngrams=True, fast_inference=True,
+                            ngram_pooling="mean", embedding_prefix="", devices=["cpu"], finetune=mode,
+                            finetune_kwargs=dict(lr=1e-3, batch_size=4, bag_size=8, min_steps=5))
+    m.fit(X, y, verbose=False)
+    assert m.finetune_info_["steps"] >= 5
+    _check_scores(m, X)
+
+
+def test_fit_linear_refit(tiny_checkpoint):
+    X = TEXTS[:4] * 5
+    y = np.tile([1, 0, 1, 0], 5)
+    m = AugLinearClassifier(checkpoint=tiny_checkpoint, ngrams=1, fast_inference=True, embedding_prefix="",
+                            devices=["cpu"]).fit(X, y, verbose=False)
+    m.fit_linear(linear_model=TorchLinear(lr=1e-2, max_epochs=5))
+    assert isinstance(m.linear, TorchLinear)
+    _check_scores(m, X)
+
+
+def test_tokenize_strings_composed_matches_direct():
+    """n-grams tokenized from their words (fast path) equal tokenizing each n-gram directly, incl. truncation."""
+    from transformers import AutoTokenizer
+
+    from imodelsx.auglinear import fast
+
+    tok = AutoTokenizer.from_pretrained("bert-base-uncased")
+    rng = np.random.default_rng(0)
+    words = ["the", "cat", "naïve", "über", "x" * 90, "123", ",", "don", "'", "t", "日本", "😀"]
+    grams = sorted({" ".join(rng.choice(words, rng.integers(1, 3))) for _ in range(3000)})
+    grams = grams * 30  # enough strings for the fast path to be tried
+    fd, od = fast._tokenize_direct(tok, grams, max_length=16)
+    fc, oc = fast._tokenize_composed(tok, grams, 16)
+    assert np.array_equal(fd, fc) and np.array_equal(od, oc)
+    ft, ot = fast.tokenize_strings(tok, grams, max_length=16, check=1000)
+    assert np.array_equal(fd, ft) and np.array_equal(od, ot)
