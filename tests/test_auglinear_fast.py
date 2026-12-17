@@ -131,3 +131,31 @@ def test_tokenize_strings_composed_matches_direct():
     assert np.array_equal(fd, fc) and np.array_equal(od, oc)
     ft, ot = fast.tokenize_strings(tok, grams, max_length=16, check=1000)
     assert np.array_equal(fd, ft) and np.array_equal(od, ot)
+
+
+def test_ngram_bags_dedup_same_samples():
+    """dedup=True returns each distinct sampled n-gram once plus an index; expanding it gives the same samples."""
+    import scipy.sparse as sp
+
+    from imodelsx.auglinear import fast
+
+    rng = np.random.default_rng(0)
+    V, D = 300, 50
+    C = sp.random(D, V, density=0.2, format="csr", random_state=0, data_rvs=lambda n: rng.integers(1, 5, n)).astype(np.float32)
+    lens = rng.integers(1, 20, V)
+    off = np.concatenate([[0], np.cumsum(lens)])
+    flat = rng.integers(5, 1000, off[-1]).astype(np.int32)
+
+    def rows(groups, n):
+        R = {}
+        for idx, T, m, L in groups:
+            for r, j in enumerate(idx.tolist()):
+                R[j] = tuple(T[r, : L[r]].tolist())
+        return [R[j] for j in range(n)]
+
+    docs = np.arange(20)
+    a = fast.NgramBags(C, flat, off, 16, 0, seed=3).batch(docs)
+    g, inv, n_u = fast.NgramBags(C, flat, off, 16, 0, seed=3, dedup=True).batch(docs)
+    ra, ru = rows(a, len(docs) * 16), rows(g, n_u)
+    assert n_u < len(docs) * 16
+    assert ra == [ru[j] for j in inv.tolist()]

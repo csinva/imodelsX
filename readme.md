@@ -257,7 +257,7 @@ m.coefs_dict_                        # n-gram -> coefficient
 m.fit_linear(linear_model=...)       # refit only the linear model (no LLM), e.g. another regularization
 ```
 
-In the Luxical 2.0 classification suite (8 tasks), this recipe with Qwen3-Embedding-4B matches Luxical-Two on accuracy while scoring text 50x faster on one CPU core.
+In the Luxical 2.0 classification suite (8 tasks), this recipe with Qwen3-Embedding-4B matches Luxical-Two on accuracy while scoring text 50x faster on one CPU core. Fine-tuning on n-gram bags embeds each distinct sampled n-gram once per batch and uses eager attention for these short sequences (about 3x faster per step than SDPA without deduplication, and less memory; set `finetune_kwargs=dict(dedup=False, attn_implementation=None)` for the plain loop).
 
 # KAN
 ```python

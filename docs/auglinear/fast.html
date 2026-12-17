@@ -149,7 +149,7 @@ when there are &gt;= 10,000 documents and the platform can fork).</p></div>
 copied to each and the strings are split over them.</p></div>
 </dd>
 <dt id="imodelsx.auglinear.fast.finetune_encoder"><code class="name flex">
-<span>def <span class="ident">finetune_encoder</span></span>(<span>enc,<br>tok,<br>kind: str,<br>y,<br>texts=None,<br>counts=None,<br>flat=None,<br>off=None,<br>mode: str = 'ngram_bags',<br>pooling: str = 'mean',<br>dim=None,<br>n_outputs: int = 1,<br>epochs: float = 1.0,<br>lr: float = 2e-05,<br>batch_size: int = 64,<br>bag_size: int = 64,<br>max_length: int = 256,<br>min_steps: int = 0,<br>optimizer: str = 'adamw',<br>grad_checkpointing: bool = False,<br>weight_decay: float = 0.01,<br>warmup: float = 0.05,<br>prefix: str = '',<br>suffix: str = '',<br>seed: int = 0,<br>grad_accum: int = 1,<br>compile: bool = False,<br>verbose: bool = True)</span>
+<span>def <span class="ident">finetune_encoder</span></span>(<span>enc,<br>tok,<br>kind: str,<br>y,<br>texts=None,<br>counts=None,<br>flat=None,<br>off=None,<br>mode: str = 'ngram_bags',<br>pooling: str = 'mean',<br>dim=None,<br>n_outputs: int = 1,<br>epochs: float = 1.0,<br>lr: float = 2e-05,<br>batch_size: int = 64,<br>bag_size: int = 64,<br>max_length: int = 256,<br>min_steps: int = 0,<br>optimizer: str = 'adamw',<br>grad_checkpointing: bool = False,<br>weight_decay: float = 0.01,<br>warmup: float = 0.05,<br>prefix: str = '',<br>suffix: str = '',<br>seed: int = 0,<br>grad_accum: int = 1,<br>compile: bool = False,<br>dedup: bool = True,<br>attn_implementation: str = 'auto',<br>verbose: bool = True)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -161,7 +161,7 @@ copied to each and the strings are split over them.</p></div>
                      batch_size: int = 64, bag_size: int = 64, max_length: int = 256, min_steps: int = 0,
                      optimizer: str = &#34;adamw&#34;, grad_checkpointing: bool = False, weight_decay: float = 0.01,
                      warmup: float = 0.05, prefix: str = &#34;&#34;, suffix: str = &#34;&#34;, seed: int = 0, grad_accum: int = 1,
-                     compile: bool = False, verbose: bool = True):
+                     compile: bool = False, dedup: bool = True, attn_implementation: str = &#34;auto&#34;, verbose: bool = True):
     &#34;&#34;&#34;Fine-tune `enc` in place on the training labels with a linear head on top of its pooled output.
 
     kind: &#39;regression&#39; (MSE), &#39;binary&#39; or &#39;multilabel&#39; (BCE), &#39;multiclass&#39; (cross-entropy); y: targets (class indices
@@ -171,7 +171,12 @@ copied to each and the strings are split over them.</p></div>
     8-bit AdamW, for large models), fp32 weights with bf16 autocast, linear warmup and decay, min_steps optimizer
     steps at least (small datasets get several passes); grad_accum splits each batch into that many micro-batches
     (less GPU memory, same result); compile=True runs the encoder through torch.compile (fused kernels: faster and
-    about half the activation memory). Returns the encoder (in eval mode).&#34;&#34;&#34;
+    about half the activation memory); dedup=True (n-gram bags) embeds each distinct sampled n-gram once per batch
+    and reuses it for its repeats (same loss and gradients without dropout; frequent n-grams are drawn many times).
+    The next batches are prepared on a background thread while the GPU trains. attn_implementation (e.g. &#39;eager&#39;,
+    &#39;sdpa&#39;, or None to keep the encoder&#39;s) switches its attention for fine-tuning only; &#39;auto&#39; uses &#39;eager&#39; for
+    n-gram bags (thousands of sequences of a few tokens, where SDPA kernels were about 2x slower and used more memory
+    in our tests) and keeps the encoder&#39;s own for documents. Returns the encoder (in eval mode).&#34;&#34;&#34;
     device = next(enc.parameters()).device
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -204,59 +209,95 @@ copied to each and the strings are split over them.</p></div>
     warm = max(1, int(warmup * steps))
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min((s + 1) / warm, max(0.0, (steps - s) / max(1, steps - warm))))
-    bags = NgramBags(counts, flat, off, bag_size, pad_id, seed=seed) if mode == &#34;ngram_bags&#34; else None
+    bags = NgramBags(counts, flat, off, bag_size, pad_id, seed=seed, dedup=dedup) if mode == &#34;ngram_bags&#34; else None
+    if mode == &#34;documents&#34; and tok.padding_side == &#34;left&#34;:  # _pool assumes right padding
+        raise ValueError(&#34;set tokenizer.padding_side = &#39;right&#39;&#34;)
+    attn0 = getattr(enc.config, &#34;_attn_implementation&#34;, None)
+    if attn_implementation == &#34;auto&#34;:
+        attn_implementation = &#34;eager&#34; if mode == &#34;ngram_bags&#34; else None
+    if attn_implementation and attn_implementation != attn0:
+        _set_attn(enc, attn_implementation)
     fwd = torch.compile(enc, dynamic=True) if compile else enc
+    pin = device.type == &#34;cuda&#34;
 
-    def embed_batch(b):
+    def cpu_batch(b):
+        &#34;&#34;&#34;Everything a micro-batch needs from the CPU (sampled n-grams or tokenized documents), pinned for async copy.&#34;&#34;&#34;
         if bags is not None:
-            out = None
-            for idx, T, m, L in bags.batch(b):
-                kw = {&#34;attention_mask&#34;: m.to(device)} if use_mask else {}
-                h = fwd(input_ids=T.to(device), **kw).last_hidden_state
-                e = _pool(h, L.to(device), pooling)
-                e = e[:, :dim] if dim else e
-                if out is None:
-                    out = torch.empty((len(b) * bag_size, e.shape[1]), dtype=e.dtype, device=device)
-                out[idx.to(device)] = e
-            return out.view(len(b), bag_size, -1).mean(1)
+            out = bags.batch(b)
+            groups, inv, n_u = out if dedup else (out, None, len(b) * bag_size)
+            groups = [tuple(x.pin_memory() if pin else x for x in g) for g in groups]
+            return groups, inv, n_u
         bt = tok([prefix + texts[i] + suffix for i in b], add_special_tokens=True, truncation=True,
                  max_length=max_length, padding=True, return_tensors=&#34;pt&#34;)
-        if tok.padding_side == &#34;left&#34;:  # _pool assumes right padding
-            raise ValueError(&#34;set tokenizer.padding_side = &#39;right&#39;&#34;)
-        h = fwd(input_ids=bt[&#34;input_ids&#34;].to(device), attention_mask=bt[&#34;attention_mask&#34;].to(device)).last_hidden_state
-        e = _pool(h, bt[&#34;attention_mask&#34;].sum(1).to(device), pooling)
+        return tuple(x.pin_memory() if pin else x for x in (bt[&#34;input_ids&#34;], bt[&#34;attention_mask&#34;]))
+
+    def embed_batch(b, got):
+        if bags is not None:
+            groups, inv, n_u = got
+            out = None
+            for idx, T, m, L in groups:
+                kw = {&#34;attention_mask&#34;: m.to(device, non_blocking=True)} if use_mask else {}
+                h = fwd(input_ids=T.to(device, non_blocking=True), **kw).last_hidden_state
+                e = _pool(h, L.to(device, non_blocking=True), pooling)
+                e = e[:, :dim] if dim else e
+                if out is None:
+                    out = torch.empty((n_u, e.shape[1]), dtype=e.dtype, device=device)
+                out[idx.to(device, non_blocking=True)] = e
+            if inv is not None:  # back to one row per sampled n-gram (indexing sums the gradients of repeats)
+                out = out[inv.to(device, non_blocking=True)]
+            return out.view(len(b), bag_size, -1).mean(1)
+        ids, m = (x.to(device, non_blocking=True) for x in got)
+        h = fwd(input_ids=ids, attention_mask=m).last_hidden_state
+        e = _pool(h, m.sum(1), pooling)
         return e[:, :dim] if dim else e
+
+    # micro-batches in order; the next ones are prepared on a background thread while the GPU trains
+    micro = []
+    for s_ in range(steps):
+        b_all = order[s_ * batch_size: (s_ + 1) * batch_size]
+        micro.append([(s_, b, len(b) / len(b_all)) for b in np.array_split(b_all, min(grad_accum, len(b_all)))])
+    flat_mb = [x for m in micro for x in m]
+    ex = ThreadPoolExecutor(1)
+    ahead = 4
+    futs = {i: ex.submit(cpu_batch, flat_mb[i][1]) for i in range(min(ahead, len(flat_mb)))}
 
     t0 = time.time()
     losses = []
+    loss_acc = torch.zeros((), device=device)
     it = tqdm(range(steps), desc=f&#34;fine-tuning ({mode})&#34;, disable=not verbose)
+    k = 0
     for s in it:
         opt.zero_grad(set_to_none=True)
-        b_all = order[s * batch_size: (s + 1) * batch_size]
-        step_loss = 0.0
-        for b in np.array_split(b_all, min(grad_accum, len(b_all))):
+        for _, b, w in micro[s]:
+            got = futs.pop(k).result()
+            if k + ahead &lt; len(flat_mb):
+                futs[k + ahead] = ex.submit(cpu_batch, flat_mb[k + ahead][1])
+            k += 1
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == &#34;cuda&#34;):
-                logits = head(embed_batch(b).float())
-            yb = Y[torch.from_numpy(b)].to(device)
+                logits = head(embed_batch(b, got).float())
+            yb = Y[torch.from_numpy(b)].to(device, non_blocking=True)
             if kind == &#34;multiclass&#34;:
                 loss = F.cross_entropy(logits, yb)
             elif kind == &#34;regression&#34;:
                 loss = F.mse_loss(logits, yb)
             else:
                 loss = F.binary_cross_entropy_with_logits(logits, yb)
-            (loss * len(b) / len(b_all)).backward()
-            step_loss += loss.item() * len(b) / len(b_all)
-        loss = torch.tensor(step_loss)
+            (loss * w).backward()
+            loss_acc += loss.detach() * w
         torch.nn.utils.clip_grad_norm_(params, 1.0)
         opt.step()
         sched.step()
-        losses.append(loss.item())
-        if s % 50 == 0:
-            it.set_postfix(loss=float(np.mean(losses[-50:])))
+        if (s + 1) % 50 == 0 or s == steps - 1:  # read the loss from the GPU only now and then (each read syncs)
+            losses.append(loss_acc.item() / ((s % 50) + 1))
+            loss_acc.zero_()
+            it.set_postfix(loss=losses[-1])
+    ex.shutdown()
+    if attn_implementation and attn_implementation != attn0:
+        _set_attn(enc, attn0)
     if grad_checkpointing:
         enc.gradient_checkpointing_disable()
     enc.eval()
-    finetune_encoder.last_info = {&#34;steps&#34;: steps, &#34;seconds&#34;: time.time() - t0, &#34;final_loss&#34;: float(np.mean(losses[-50:]))}
+    finetune_encoder.last_info = {&#34;steps&#34;: steps, &#34;seconds&#34;: time.time() - t0, &#34;final_loss&#34;: losses[-1] if losses else float(&#34;nan&#34;)}
     return enc</code></pre>
 </details>
 <div class="desc"><p>Fine-tune <code>enc</code> in place on the training labels with a linear head on top of its pooled output.</p>
@@ -267,7 +308,12 @@ averages them, i.e. trains the Aug-Linear model end to end. AdamW (optimizer='ad
 8-bit AdamW, for large models), fp32 weights with bf16 autocast, linear warmup and decay, min_steps optimizer
 steps at least (small datasets get several passes); grad_accum splits each batch into that many micro-batches
 (less GPU memory, same result); compile=True runs the encoder through torch.compile (fused kernels: faster and
-about half the activation memory). Returns the encoder (in eval mode).</p></div>
+about half the activation memory); dedup=True (n-gram bags) embeds each distinct sampled n-gram once per batch
+and reuses it for its repeats (same loss and gradients without dropout; frequent n-grams are drawn many times).
+The next batches are prepared on a background thread while the GPU trains. attn_implementation (e.g. 'eager',
+'sdpa', or None to keep the encoder's) switches its attention for fine-tuning only; 'auto' uses 'eager' for
+n-gram bags (thousands of sequences of a few tokens, where SDPA kernels were about 2x slower and used more memory
+in our tests) and keeps the encoder's own for documents. Returns the encoder (in eval mode).</p></div>
 </dd>
 <dt id="imodelsx.auglinear.fast.fold_blocks"><code class="name flex">
 <span>def <span class="ident">fold_blocks</span></span>(<span>E, mu, sd, W, b, block: int = 262144)</span>
@@ -372,7 +418,7 @@ one tokenizer call per distinct word instead of per n-gram). This is checked aga
 <dl>
 <dt id="imodelsx.auglinear.fast.NgramBags"><code class="flex name class">
 <span>class <span class="ident">NgramBags</span></span>
-<span>(</span><span>counts, flat, off, k: int, pad_id: int, max_tok: int = 16, seed: int = 0)</span>
+<span>(</span><span>counts,<br>flat,<br>off,<br>k: int,<br>pad_id: int,<br>max_tok: int = 16,<br>seed: int = 0,<br>dedup: bool = False)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -383,7 +429,8 @@ one tokenizer call per distinct word instead of per n-gram). This is checked aga
     &#34;&#34;&#34;Samples k n-grams per document (with replacement, probability proportional to count), so the mean of their
     embeddings is an unbiased estimate of the document&#39;s mean-pooled Aug-Linear feature.&#34;&#34;&#34;
 
-    def __init__(self, counts, flat, off, k: int, pad_id: int, max_tok: int = 16, seed: int = 0):
+    def __init__(self, counts, flat, off, k: int, pad_id: int, max_tok: int = 16, seed: int = 0, dedup: bool = False):
+        self.dedup = dedup
         self.C = counts.tocsr()
         self.flat, self.off = flat, off
         self.k, self.pad_id, self.max_tok = k, pad_id, max_tok
@@ -402,6 +449,9 @@ one tokenizer call per distinct word instead of per n-gram). This is checked aga
         pick = np.searchsorted(G, (base[:, None] + u * tot[:, None]).ravel(), side=&#34;right&#34;)
         pick = np.minimum(pick, np.repeat(dstart + np.maximum(nn_, 1) - 1, self.k))
         cols = self.C.indices[sel][pick] if len(sel) else np.zeros(len(docs) * self.k, np.int64)
+        inv = None
+        if self.dedup:  # frequent n-grams are drawn many times: embed each distinct one once (same loss and gradients)
+            cols, inv = np.unique(cols, return_inverse=True)
         o0, o1 = self.off[cols], self.off[cols + 1]
         L = np.minimum(o1 - o0, self.max_tok)
         long_ = (o1 - o0) &gt; self.max_tok  # keep the final token (e.g. the end-of-text token pooled by &#39;last&#39;)
@@ -418,6 +468,8 @@ one tokenizer call per distinct word instead of per n-gram). This is checked aga
             T = np.where(m, self.flat[np.minimum(pos, len(self.flat) - 1)], self.pad_id).astype(np.int64)
             groups.append((torch.from_numpy(idx), torch.from_numpy(T), torch.from_numpy(m.astype(np.int64)),
                            torch.from_numpy(L[idx].astype(np.int64))))
+        if self.dedup:
+            return groups, torch.from_numpy(inv.astype(np.int64)), len(cols)
         return groups</code></pre>
 </details>
 <div class="desc"><p>Samples k n-grams per document (with replacement, probability proportional to count), so the mean of their
@@ -445,6 +497,9 @@ embeddings is an unbiased estimate of the document's mean-pooled Aug-Linear feat
     pick = np.searchsorted(G, (base[:, None] + u * tot[:, None]).ravel(), side=&#34;right&#34;)
     pick = np.minimum(pick, np.repeat(dstart + np.maximum(nn_, 1) - 1, self.k))
     cols = self.C.indices[sel][pick] if len(sel) else np.zeros(len(docs) * self.k, np.int64)
+    inv = None
+    if self.dedup:  # frequent n-grams are drawn many times: embed each distinct one once (same loss and gradients)
+        cols, inv = np.unique(cols, return_inverse=True)
     o0, o1 = self.off[cols], self.off[cols + 1]
     L = np.minimum(o1 - o0, self.max_tok)
     long_ = (o1 - o0) &gt; self.max_tok  # keep the final token (e.g. the end-of-text token pooled by &#39;last&#39;)
@@ -461,6 +516,8 @@ embeddings is an unbiased estimate of the document's mean-pooled Aug-Linear feat
         T = np.where(m, self.flat[np.minimum(pos, len(self.flat) - 1)], self.pad_id).astype(np.int64)
         groups.append((torch.from_numpy(idx), torch.from_numpy(T), torch.from_numpy(m.astype(np.int64)),
                        torch.from_numpy(L[idx].astype(np.int64))))
+    if self.dedup:
+        return groups, torch.from_numpy(inv.astype(np.int64)), len(cols)
     return groups</code></pre>
 </details>
 <div class="desc"></div>
