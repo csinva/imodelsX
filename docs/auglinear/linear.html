@@ -110,7 +110,8 @@ on the validation loss (patience 10) when an eval_set is given.</p>
         n_out = int(Y.max()) + 1 if self.kind_ == &#34;multiclass&#34; else Y.shape[1]
         g = torch.Generator().manual_seed(self.seed)
         lin = torch.nn.Linear(X.shape[1], n_out)
-        torch.nn.init.normal_(lin.weight, std=X.shape[1] ** -0.5 * 0.01, generator=g)
+        with torch.no_grad():  # (init.normal_ takes no generator before torch 2.2)
+            lin.weight.copy_(torch.randn(lin.weight.shape, generator=g) * (X.shape[1] ** -0.5 * 0.01))
         torch.nn.init.zeros_(lin.bias)
         lin = lin.to(dev)
         opt = torch.optim.AdamW(lin.parameters(), lr=self.lr, weight_decay=self.weight_decay)
@@ -196,7 +197,8 @@ After fit: coef_ [n_outputs, d], intercept_ [n_outputs] (binary: one output, the
     n_out = int(Y.max()) + 1 if self.kind_ == &#34;multiclass&#34; else Y.shape[1]
     g = torch.Generator().manual_seed(self.seed)
     lin = torch.nn.Linear(X.shape[1], n_out)
-    torch.nn.init.normal_(lin.weight, std=X.shape[1] ** -0.5 * 0.01, generator=g)
+    with torch.no_grad():  # (init.normal_ takes no generator before torch 2.2)
+        lin.weight.copy_(torch.randn(lin.weight.shape, generator=g) * (X.shape[1] ** -0.5 * 0.01))
     torch.nn.init.zeros_(lin.bias)
     lin = lin.to(dev)
     opt = torch.optim.AdamW(lin.parameters(), lr=self.lr, weight_decay=self.weight_decay)

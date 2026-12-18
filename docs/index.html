@@ -368,7 +368,11 @@ m.predict(X_test)                    # also predict_proba, decision_function
 m.coefs_dict_                        # n-gram -&gt; coefficient
 m.fit_linear(linear_model=...)       # refit only the linear model (no LLM), e.g. another regularization
 </code></pre>
-<p>In the Luxical 2.0 classification suite (8 tasks), this recipe with Qwen3-Embedding-4B matches Luxical-Two on accuracy while scoring text 50x faster on one CPU core. Fine-tuning on n-gram bags embeds each distinct sampled n-gram once per batch and uses eager attention for these short sequences (about 3x faster per step than SDPA without deduplication, and less memory; set <code>finetune_kwargs=dict(dedup=False, attn_implementation=None)</code> for the plain loop).</p>
+<p>In the Luxical 2.0 classification suite (8 tasks), this recipe with Qwen3-Embedding-4B matches Luxical-Two on accuracy while scoring text 50x faster on one CPU core.</p>
+<p>Speed defaults (on unless turned off; each checks itself and falls back on models or library versions where it does not apply):
+- Fine-tuning on n-gram bags embeds each distinct sampled n-gram once per batch (<code>dedup</code>), packs many n-grams into each row of 16 tokens with a block-diagonal attention mask (<code>pack</code>; used only if packed and one-by-one embeddings agree for the model), and uses eager attention for these short rows: 3-5x shorter fine-tuning than imodelsx 1.1.0 at the same accuracy in our tests.
+- Embedding the n-gram dictionary uses eager attention and, on a single GPU with a large dictionary, <code>torch.compile</code> (falls back to plain PyTorch if compiling fails): 1.6-2.1x faster.
+- <code>finetune_kwargs=dict(lora_rank=32, lr=1e-4)</code> trains LoRA adapters with LoRA+ instead of all weights (<code>pip install 'imodelsx[lora]'</code>), then merges them: less GPU memory and faster for large models.</p>
 <h1 id="kan">KAN</h1>
 <pre><code class="language-python">import imodelsx
 from sklearn.datasets import make_classification, make_regression

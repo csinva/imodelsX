@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "imodelsx"
-version = "1.1.1"
+version = "1.2.0"
 description = "Library to explain a dataset in natural language."
 readme = "readme.md"
 requires-python = ">=3.9"
@@ -68,4 +68,5 @@ dev = [
 [project.optional-dependencies]
 openai = ["openai", "azure-identity"]
 anthropic = ["anthropic"]
-all = ["openai", "azure-identity", "anthropic"]
+lora = ["peft"]
+all = ["openai", "azure-identity", "anthropic", "peft"]

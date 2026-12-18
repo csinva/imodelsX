@@ -119,7 +119,7 @@ are dropped and only the counts are returned. Large inputs are counted in n_jobs
 when there are &gt;= 10,000 documents and the platform can fork).</p></div>
 </dd>
 <dt id="imodelsx.auglinear.fast.embed_ngrams"><code class="name flex">
-<span>def <span class="ident">embed_ngrams</span></span>(<span>enc,<br>flat,<br>off,<br>pooling: str = 'mean',<br>dim=None,<br>devices=None,<br>token_budget: int = 131072,<br>verbose: bool = True)</span>
+<span>def <span class="ident">embed_ngrams</span></span>(<span>enc,<br>flat,<br>off,<br>pooling: str = 'mean',<br>dim=None,<br>devices=None,<br>token_budget: int = 131072,<br>compile='auto',<br>attn_implementation: str = 'auto',<br>verbose: bool = True)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -127,9 +127,13 @@ when there are &gt;= 10,000 documents and the platform can fork).</p></div>
 <span>Expand source code</span>
 </summary>
 <pre><code class="python">def embed_ngrams(enc, flat, off, pooling: str = &#34;mean&#34;, dim=None, devices=None, token_budget: int = 131072,
-                 verbose: bool = True):
+                 compile=&#34;auto&#34;, attn_implementation: str = &#34;auto&#34;, verbose: bool = True):
     &#34;&#34;&#34;Embeddings [n_strings, d] (float16) of pre-tokenized strings. devices: list of torch devices; the encoder is
-    copied to each and the strings are split over them.&#34;&#34;&#34;
+    copied to each and the strings are split over them. Strings are batched by token length (no padding, no mask)
+    and results are copied back while the GPU runs the next batch. attn_implementation=&#39;auto&#39; uses eager attention
+    for these short sequences (or give &#39;sdpa&#39;, ..., or None to keep the encoder&#39;s); compile=&#39;auto&#39; runs the encoder
+    through torch.compile on a single CUDA device when there are over 5M tokens (eager + compile was 1.6-2.1x
+    faster than SDPA in our tests; compiling takes about a minute). The encoder&#39;s own attention is restored after.&#34;&#34;&#34;
     import copy
 
     n = len(off) - 1
@@ -137,19 +141,35 @@ when there are &gt;= 10,000 documents and the platform can fork).</p></div>
     shards = np.array_split(np.arange(n), len(devices))
     encs = [enc if torch.device(d) == next(enc.parameters()).device else copy.deepcopy(enc).to(d) for d in devices]
     t0 = time.time()
-    with ThreadPoolExecutor(len(devices)) as ex:
-        outs = list(ex.map(lambda k: _embed_shard(encs[k], flat, off, shards[k], pooling, dim, devices[k], token_budget),
-                           range(len(devices))))
+    if attn_implementation == &#34;auto&#34;:
+        attn_implementation = &#34;eager&#34;
+    if compile == &#34;auto&#34;:
+        compile = len(devices) == 1 and torch.device(devices[0]).type == &#34;cuda&#34; and int(off[-1]) &gt; 5_000_000
+    attn0 = [getattr(getattr(e, &#34;config&#34;, None), &#34;_attn_implementation&#34;, None) for e in encs]
+    switched = [_set_attn(e, attn_implementation) for e in encs]
+    fwds = [_Compiled(e, bool(compile)) for e in encs]
+    try:
+        with ThreadPoolExecutor(len(devices)) as ex:
+            outs = list(ex.map(lambda k: _embed_shard(encs[k], flat, off, shards[k], pooling, dim, devices[k],
+                                                      token_budget, fwds[k]), range(len(devices))))
+    finally:
+        for e, a0, sw in zip(encs, attn0, switched):
+            if sw:
+                _set_attn(e, a0)
     outs = [o for o in outs if o is not None]
     if verbose:
         print(f&#34;\tembedded {n:,} n-grams ({int(off[-1]):,} tokens) on {len(devices)} device(s) in {time.time() - t0:.0f}s&#34;)
     return np.concatenate(outs) if outs else np.zeros((0, 0), np.float16)</code></pre>
 </details>
 <div class="desc"><p>Embeddings [n_strings, d] (float16) of pre-tokenized strings. devices: list of torch devices; the encoder is
-copied to each and the strings are split over them.</p></div>
+copied to each and the strings are split over them. Strings are batched by token length (no padding, no mask)
+and results are copied back while the GPU runs the next batch. attn_implementation='auto' uses eager attention
+for these short sequences (or give 'sdpa', &hellip;, or None to keep the encoder's); compile='auto' runs the encoder
+through torch.compile on a single CUDA device when there are over 5M tokens (eager + compile was 1.6-2.1x
+faster than SDPA in our tests; compiling takes about a minute). The encoder's own attention is restored after.</p></div>
 </dd>
 <dt id="imodelsx.auglinear.fast.finetune_encoder"><code class="name flex">
-<span>def <span class="ident">finetune_encoder</span></span>(<span>enc,<br>tok,<br>kind: str,<br>y,<br>texts=None,<br>counts=None,<br>flat=None,<br>off=None,<br>mode: str = 'ngram_bags',<br>pooling: str = 'mean',<br>dim=None,<br>n_outputs: int = 1,<br>epochs: float = 1.0,<br>lr: float = 2e-05,<br>batch_size: int = 64,<br>bag_size: int = 64,<br>max_length: int = 256,<br>min_steps: int = 0,<br>optimizer: str = 'adamw',<br>grad_checkpointing: bool = False,<br>weight_decay: float = 0.01,<br>warmup: float = 0.05,<br>prefix: str = '',<br>suffix: str = '',<br>seed: int = 0,<br>grad_accum: int = 1,<br>compile: bool = False,<br>dedup: bool = True,<br>attn_implementation: str = 'auto',<br>verbose: bool = True)</span>
+<span>def <span class="ident">finetune_encoder</span></span>(<span>enc,<br>tok,<br>kind: str,<br>y,<br>texts=None,<br>counts=None,<br>flat=None,<br>off=None,<br>mode: str = 'ngram_bags',<br>pooling: str = 'mean',<br>dim=None,<br>n_outputs: int = 1,<br>epochs: float = 1.0,<br>lr: float = 2e-05,<br>batch_size: int = 64,<br>bag_size: int = 64,<br>max_length: int = 256,<br>min_steps: int = 0,<br>optimizer: str = 'adamw',<br>grad_checkpointing: bool = False,<br>weight_decay: float = 0.01,<br>warmup: float = 0.05,<br>prefix: str = '',<br>suffix: str = '',<br>seed: int = 0,<br>grad_accum: int = 1,<br>compile: bool = False,<br>dedup: bool = True,<br>pack: bool = True,<br>attn_implementation: str = 'auto',<br>lora_rank: int = 0,<br>lora_alpha: float = None,<br>lora_plus_ratio: float = 16.0,<br>verbose: bool = True)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -161,7 +181,8 @@ copied to each and the strings are split over them.</p></div>
                      batch_size: int = 64, bag_size: int = 64, max_length: int = 256, min_steps: int = 0,
                      optimizer: str = &#34;adamw&#34;, grad_checkpointing: bool = False, weight_decay: float = 0.01,
                      warmup: float = 0.05, prefix: str = &#34;&#34;, suffix: str = &#34;&#34;, seed: int = 0, grad_accum: int = 1,
-                     compile: bool = False, dedup: bool = True, attn_implementation: str = &#34;auto&#34;, verbose: bool = True):
+                     compile: bool = False, dedup: bool = True, pack: bool = True, attn_implementation: str = &#34;auto&#34;,
+                     lora_rank: int = 0, lora_alpha: float = None, lora_plus_ratio: float = 16.0, verbose: bool = True):
     &#34;&#34;&#34;Fine-tune `enc` in place on the training labels with a linear head on top of its pooled output.
 
     kind: &#39;regression&#39; (MSE), &#39;binary&#39; or &#39;multilabel&#39; (BCE), &#39;multiclass&#39; (cross-entropy); y: targets (class indices
@@ -171,16 +192,36 @@ copied to each and the strings are split over them.</p></div>
     8-bit AdamW, for large models), fp32 weights with bf16 autocast, linear warmup and decay, min_steps optimizer
     steps at least (small datasets get several passes); grad_accum splits each batch into that many micro-batches
     (less GPU memory, same result); compile=True runs the encoder through torch.compile (fused kernels: faster and
-    about half the activation memory); dedup=True (n-gram bags) embeds each distinct sampled n-gram once per batch
-    and reuses it for its repeats (same loss and gradients without dropout; frequent n-grams are drawn many times).
-    The next batches are prepared on a background thread while the GPU trains. attn_implementation (e.g. &#39;eager&#39;,
-    &#39;sdpa&#39;, or None to keep the encoder&#39;s) switches its attention for fine-tuning only; &#39;auto&#39; uses &#39;eager&#39; for
-    n-gram bags (thousands of sequences of a few tokens, where SDPA kernels were about 2x slower and used more memory
-    in our tests) and keeps the encoder&#39;s own for documents. Returns the encoder (in eval mode).&#34;&#34;&#34;
+    about half the activation memory). The next batches are prepared on a background thread while the GPU trains.
+
+    Speed options for mode=&#39;ngram_bags&#39; (all on by default; same loss and gradients up to float rounding):
+    dedup=True embeds each distinct sampled n-gram once per batch and reuses it for its repeats (frequent n-grams are
+    drawn many times); pack=True puts many n-grams in each row of max 16 tokens with a block-diagonal attention mask
+    and positions restarting at each n-gram, so a batch is one forward pass with almost no padding (checked at start
+    against embedding n-grams one by one, for this encoder; skipped if they differ); attn_implementation=&#39;auto&#39; uses
+    &#39;eager&#39; attention for these short rows (fastest in our tests) and keeps the encoder&#39;s own for documents (or give
+    &#39;sdpa&#39;, &#39;eager&#39;, ..., or None to keep the encoder&#39;s). lora_rank &gt; 0 trains LoRA adapters (needs peft) on every
+    linear layer instead of all weights, with LoRA+ (the B matrices learn lora_plus_ratio times faster than lr), and
+    merges them into the weights at the end: less memory and faster for large encoders; use a larger lr (e.g. 1e-4).
+    Returns the encoder (in eval mode).&#34;&#34;&#34;
     device = next(enc.parameters()).device
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    enc.float().train()
+    pm = None
+    if lora_rank:  # LoRA on every linear layer (peft); LoRA+: the B matrices learn lora_plus_ratio times faster
+        try:
+            from peft import LoraConfig, get_peft_model
+        except ImportError as e:
+            raise ImportError(&#34;lora_rank &gt; 0 needs peft: pip install &#39;imodelsx[lora]&#39;&#34;) from e
+
+        enc.train()
+        pm = get_peft_model(enc, LoraConfig(r=lora_rank, lora_alpha=lora_alpha or lora_rank, lora_dropout=0.0,
+                                            target_modules=&#34;all-linear&#34;))
+        for n_, p_ in enc.named_parameters():
+            if &#34;lora_&#34; in n_:
+                p_.data = p_.data.float()
+    else:
+        enc.float().train()
     if grad_checkpointing:
         enc.gradient_checkpointing_enable(gradient_checkpointing_kwargs={&#34;use_reentrant&#34;: False})
     pad_id = tok.pad_token_id if tok.pad_token_id is not None else 0
@@ -191,14 +232,22 @@ copied to each and the strings are split over them.</p></div>
     # dropped (less memory, faster attention kernels). Checked on a padded example rather than assumed.
     use_mask = pooling != &#34;last&#34; or not _right_padding_harmless(enc, tok, device)
     Y = _targets(y, kind)
-    params = list(enc.parameters()) + list(head.parameters())
+    params = [p for p in enc.parameters() if p.requires_grad] + list(head.parameters())
+    groups = [{&#34;params&#34;: params}]
+    if lora_rank:
+        lb = [p for n_, p in enc.named_parameters() if p.requires_grad and &#34;lora_B&#34; in n_]
+        rest = [p for n_, p in enc.named_parameters() if p.requires_grad and &#34;lora_B&#34; not in n_] + list(head.parameters())
+        groups = [{&#34;params&#34;: rest}, {&#34;params&#34;: lb, &#34;lr&#34;: lr * lora_plus_ratio}]
     if optimizer == &#34;adamw8bit&#34;:
         import bitsandbytes as bnb
 
-        opt = bnb.optim.AdamW8bit(params, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
+        opt = bnb.optim.AdamW8bit(groups, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
     else:
-        opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98),
-                                fused=device.type == &#34;cuda&#34;)
+        try:
+            opt = torch.optim.AdamW(groups, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98),
+                                    fused=device.type == &#34;cuda&#34;)
+        except (TypeError, RuntimeError):  # torch without fused AdamW (for this device or dtype)
+            opt = torch.optim.AdamW(groups, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
     n = len(Y)
     order = np.concatenate([rng.permutation(n) for _ in range(max(1, math.ceil(epochs)))])[: max(1, int(epochs * n))]
     steps = math.ceil(len(order) / batch_size)
@@ -209,15 +258,18 @@ copied to each and the strings are split over them.</p></div>
     warm = max(1, int(warmup * steps))
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min((s + 1) / warm, max(0.0, (steps - s) / max(1, steps - warm))))
-    bags = NgramBags(counts, flat, off, bag_size, pad_id, seed=seed, dedup=dedup) if mode == &#34;ngram_bags&#34; else None
-    if mode == &#34;documents&#34; and tok.padding_side == &#34;left&#34;:  # _pool assumes right padding
-        raise ValueError(&#34;set tokenizer.padding_side = &#39;right&#39;&#34;)
-    attn0 = getattr(enc.config, &#34;_attn_implementation&#34;, None)
+    attn0 = getattr(getattr(enc, &#34;config&#34;, None), &#34;_attn_implementation&#34;, None)
     if attn_implementation == &#34;auto&#34;:
         attn_implementation = &#34;eager&#34; if mode == &#34;ngram_bags&#34; else None
-    if attn_implementation and attn_implementation != attn0:
-        _set_attn(enc, attn_implementation)
-    fwd = torch.compile(enc, dynamic=True) if compile else enc
+    switched = _set_attn(enc, attn_implementation)
+    packing = _packing_mode(enc, tok, device, pooling) if (pack and mode == &#34;ngram_bags&#34;) else None
+    if verbose and pack and mode == &#34;ngram_bags&#34;:
+        print(f&#34;\tpacking n-grams into rows: {packing or &#39;no (packed embeddings differ for this encoder)&#39;}&#34;)
+    bags = (NgramBags(counts, flat, off, bag_size, pad_id, seed=seed, dedup=dedup, pack=packing is not None)
+            if mode == &#34;ngram_bags&#34; else None)
+    if mode == &#34;documents&#34; and tok.padding_side == &#34;left&#34;:  # _pool assumes right padding
+        raise ValueError(&#34;set tokenizer.padding_side = &#39;right&#39;&#34;)
+    fwd = _Compiled(enc, compile)
     pin = device.type == &#34;cuda&#34;
 
     def cpu_batch(b):
@@ -225,7 +277,10 @@ copied to each and the strings are split over them.</p></div>
         if bags is not None:
             out = bags.batch(b)
             groups, inv, n_u = out if dedup else (out, None, len(b) * bag_size)
-            groups = [tuple(x.pin_memory() if pin else x for x in g) for g in groups]
+            if packing:
+                groups = {k: (v.pin_memory() if pin else v) for k, v in groups.items()}
+            else:
+                groups = [tuple(x.pin_memory() if pin else x for x in g) for g in groups]
             return groups, inv, n_u
         bt = tok([prefix + texts[i] + suffix for i in b], add_special_tokens=True, truncation=True,
                  max_length=max_length, padding=True, return_tensors=&#34;pt&#34;)
@@ -235,6 +290,11 @@ copied to each and the strings are split over them.</p></div>
         if bags is not None:
             groups, inv, n_u = got
             out = None
+            if packing:
+                pk = {k: v.to(device, non_blocking=True) for k, v in groups.items()}
+                out = _pool_packed(_packed_forward(fwd, enc, pk, packing, device), pk, pooling)
+                out = out[:, :dim] if dim else out
+                groups = []
             for idx, T, m, L in groups:
                 kw = {&#34;attention_mask&#34;: m.to(device, non_blocking=True)} if use_mask else {}
                 h = fwd(input_ids=T.to(device, non_blocking=True), **kw).last_hidden_state
@@ -292,8 +352,10 @@ copied to each and the strings are split over them.</p></div>
             loss_acc.zero_()
             it.set_postfix(loss=losses[-1])
     ex.shutdown()
-    if attn_implementation and attn_implementation != attn0:
+    if switched:
         _set_attn(enc, attn0)
+    if pm is not None:  # fold the adapters into the weights: a plain encoder again
+        pm.merge_and_unload()
     if grad_checkpointing:
         enc.gradient_checkpointing_disable()
     enc.eval()
@@ -308,12 +370,17 @@ averages them, i.e. trains the Aug-Linear model end to end. AdamW (optimizer='ad
 8-bit AdamW, for large models), fp32 weights with bf16 autocast, linear warmup and decay, min_steps optimizer
 steps at least (small datasets get several passes); grad_accum splits each batch into that many micro-batches
 (less GPU memory, same result); compile=True runs the encoder through torch.compile (fused kernels: faster and
-about half the activation memory); dedup=True (n-gram bags) embeds each distinct sampled n-gram once per batch
-and reuses it for its repeats (same loss and gradients without dropout; frequent n-grams are drawn many times).
-The next batches are prepared on a background thread while the GPU trains. attn_implementation (e.g. 'eager',
-'sdpa', or None to keep the encoder's) switches its attention for fine-tuning only; 'auto' uses 'eager' for
-n-gram bags (thousands of sequences of a few tokens, where SDPA kernels were about 2x slower and used more memory
-in our tests) and keeps the encoder's own for documents. Returns the encoder (in eval mode).</p></div>
+about half the activation memory). The next batches are prepared on a background thread while the GPU trains.</p>
+<p>Speed options for mode='ngram_bags' (all on by default; same loss and gradients up to float rounding):
+dedup=True embeds each distinct sampled n-gram once per batch and reuses it for its repeats (frequent n-grams are
+drawn many times); pack=True puts many n-grams in each row of max 16 tokens with a block-diagonal attention mask
+and positions restarting at each n-gram, so a batch is one forward pass with almost no padding (checked at start
+against embedding n-grams one by one, for this encoder; skipped if they differ); attn_implementation='auto' uses
+'eager' attention for these short rows (fastest in our tests) and keeps the encoder's own for documents (or give
+'sdpa', 'eager', &hellip;, or None to keep the encoder's). lora_rank &gt; 0 trains LoRA adapters (needs peft) on every
+linear layer instead of all weights, with LoRA+ (the B matrices learn lora_plus_ratio times faster than lr), and
+merges them into the weights at the end: less memory and faster for large encoders; use a larger lr (e.g. 1e-4).
+Returns the encoder (in eval mode).</p></div>
 </dd>
 <dt id="imodelsx.auglinear.fast.fold_blocks"><code class="name flex">
 <span>def <span class="ident">fold_blocks</span></span>(<span>E, mu, sd, W, b, block: int = 262144)</span>
@@ -418,7 +485,7 @@ one tokenizer call per distinct word instead of per n-gram). This is checked aga
 <dl>
 <dt id="imodelsx.auglinear.fast.NgramBags"><code class="flex name class">
 <span>class <span class="ident">NgramBags</span></span>
-<span>(</span><span>counts,<br>flat,<br>off,<br>k: int,<br>pad_id: int,<br>max_tok: int = 16,<br>seed: int = 0,<br>dedup: bool = False)</span>
+<span>(</span><span>counts,<br>flat,<br>off,<br>k: int,<br>pad_id: int,<br>max_tok: int = 16,<br>seed: int = 0,<br>dedup: bool = False,<br>buckets=(4, 8),<br>pack: bool = False)</span>
 </code></dt>
 <dd>
 <details class="source">
@@ -429,8 +496,10 @@ one tokenizer call per distinct word instead of per n-gram). This is checked aga
     &#34;&#34;&#34;Samples k n-grams per document (with replacement, probability proportional to count), so the mean of their
     embeddings is an unbiased estimate of the document&#39;s mean-pooled Aug-Linear feature.&#34;&#34;&#34;
 
-    def __init__(self, counts, flat, off, k: int, pad_id: int, max_tok: int = 16, seed: int = 0, dedup: bool = False):
-        self.dedup = dedup
+    def __init__(self, counts, flat, off, k: int, pad_id: int, max_tok: int = 16, seed: int = 0, dedup: bool = False,
+                 buckets=(4, 8), pack: bool = False):
+        self.dedup, self.pack = dedup, pack
+        self.edges = [0] + [w for w in buckets if w &lt; max_tok] + [max_tok]  # padded widths of the length groups
         self.C = counts.tocsr()
         self.flat, self.off = flat, off
         self.k, self.pad_id, self.max_tok = k, pad_id, max_tok
@@ -455,8 +524,11 @@ one tokenizer call per distinct word instead of per n-gram). This is checked aga
         o0, o1 = self.off[cols], self.off[cols + 1]
         L = np.minimum(o1 - o0, self.max_tok)
         long_ = (o1 - o0) &gt; self.max_tok  # keep the final token (e.g. the end-of-text token pooled by &#39;last&#39;)
+        if self.pack:
+            out = self._packed(o0, o1, L, long_)
+            return (out, torch.from_numpy(inv.astype(np.int64)), len(cols)) if self.dedup else out
         groups = []
-        for lo, W in ((0, 4), (4, 8), (8, self.max_tok)):  # width buckets: little padding
+        for lo, W in zip(self.edges[:-1], self.edges[1:]):  # width buckets: little padding
             idx = np.flatnonzero((L &gt; lo) &amp; (L &lt;= W))
             if len(idx) == 0:
                 continue
@@ -503,8 +575,11 @@ embeddings is an unbiased estimate of the document's mean-pooled Aug-Linear feat
     o0, o1 = self.off[cols], self.off[cols + 1]
     L = np.minimum(o1 - o0, self.max_tok)
     long_ = (o1 - o0) &gt; self.max_tok  # keep the final token (e.g. the end-of-text token pooled by &#39;last&#39;)
+    if self.pack:
+        out = self._packed(o0, o1, L, long_)
+        return (out, torch.from_numpy(inv.astype(np.int64)), len(cols)) if self.dedup else out
     groups = []
-    for lo, W in ((0, 4), (4, 8), (8, self.max_tok)):  # width buckets: little padding
+    for lo, W in zip(self.edges[:-1], self.edges[1:]):  # width buckets: little padding
         idx = np.flatnonzero((L &gt; lo) &amp; (L &lt;= W))
         if len(idx) == 0:
             continue

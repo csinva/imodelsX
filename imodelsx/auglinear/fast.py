@@ -235,29 +235,54 @@ def _pool(h, lens, pooling):
 
 
 @torch.inference_mode()
-def _embed_shard(enc, flat, off, idx, pooling, dim, device, token_budget):
+def _embed_shard(enc, flat, off, idx, pooling, dim, device, token_budget, fwd=None):
+    fwd = fwd or enc
     lens = (off[idx + 1] - off[idx]).astype(np.int64)
     out = None
+    pending = None  # (positions, pinned host tensor, event): copied back while the GPU runs the next batch
+    pin = torch.device(device).type == "cuda"
+
+    def flush():
+        p_, h_, ev = pending
+        ev.synchronize()
+        out[p_] = h_.numpy()
+
     for L in np.unique(lens):
         sel = idx[lens == L]
         T = flat[(off[sel][:, None] + np.arange(L)[None, :])].astype(np.int64)
         rows = max(1, token_budget // int(L))
         for r in range(0, len(sel), rows):
-            b = torch.from_numpy(T[r: r + rows]).to(device, non_blocking=True)
-            h = enc(input_ids=b).last_hidden_state  # equal lengths: no padding, no mask
+            b = torch.from_numpy(T[r: r + rows])
+            b = (b.pin_memory() if pin else b).to(device, non_blocking=True)
+            h = fwd(input_ids=b).last_hidden_state  # equal lengths: no padding, no mask
             e = _pool(h, torch.full((len(b),), int(L), device=device), pooling)
-            e = e[:, :dim] if dim else e
+            e = (e[:, :dim] if dim else e).to(torch.float16)
             if out is None:
                 out = np.empty((len(idx), e.shape[1]), np.float16)
             pos = np.searchsorted(idx, sel[r: r + rows])
-            out[pos] = e.float().cpu().numpy()
+            if not pin:
+                out[pos] = e.numpy()
+                continue
+            host = torch.empty(e.shape, dtype=e.dtype, pin_memory=True)
+            host.copy_(e, non_blocking=True)
+            ev = torch.cuda.Event()
+            ev.record()
+            if pending is not None:
+                flush()
+            pending = (pos, host, ev)
+    if pending is not None:
+        flush()
     return out
 
 
 def embed_ngrams(enc, flat, off, pooling: str = "mean", dim=None, devices=None, token_budget: int = 131072,
-                 verbose: bool = True):
+                 compile="auto", attn_implementation: str = "auto", verbose: bool = True):
     """Embeddings [n_strings, d] (float16) of pre-tokenized strings. devices: list of torch devices; the encoder is
-    copied to each and the strings are split over them."""
+    copied to each and the strings are split over them. Strings are batched by token length (no padding, no mask)
+    and results are copied back while the GPU runs the next batch. attn_implementation='auto' uses eager attention
+    for these short sequences (or give 'sdpa', ..., or None to keep the encoder's); compile='auto' runs the encoder
+    through torch.compile on a single CUDA device when there are over 5M tokens (eager + compile was 1.6-2.1x
+    faster than SDPA in our tests; compiling takes about a minute). The encoder's own attention is restored after."""
     import copy
 
     n = len(off) - 1
@@ -265,9 +290,21 @@ def embed_ngrams(enc, flat, off, pooling: str = "mean", dim=None, devices=None, 
     shards = np.array_split(np.arange(n), len(devices))
     encs = [enc if torch.device(d) == next(enc.parameters()).device else copy.deepcopy(enc).to(d) for d in devices]
     t0 = time.time()
-    with ThreadPoolExecutor(len(devices)) as ex:
-        outs = list(ex.map(lambda k: _embed_shard(encs[k], flat, off, shards[k], pooling, dim, devices[k], token_budget),
-                           range(len(devices))))
+    if attn_implementation == "auto":
+        attn_implementation = "eager"
+    if compile == "auto":
+        compile = len(devices) == 1 and torch.device(devices[0]).type == "cuda" and int(off[-1]) > 5_000_000
+    attn0 = [getattr(getattr(e, "config", None), "_attn_implementation", None) for e in encs]
+    switched = [_set_attn(e, attn_implementation) for e in encs]
+    fwds = [_Compiled(e, bool(compile)) for e in encs]
+    try:
+        with ThreadPoolExecutor(len(devices)) as ex:
+            outs = list(ex.map(lambda k: _embed_shard(encs[k], flat, off, shards[k], pooling, dim, devices[k],
+                                                      token_budget, fwds[k]), range(len(devices))))
+    finally:
+        for e, a0, sw in zip(encs, attn0, switched):
+            if sw:
+                _set_attn(e, a0)
     outs = [o for o in outs if o is not None]
     if verbose:
         print(f"\tembedded {n:,} n-grams ({int(off[-1]):,} tokens) on {len(devices)} device(s) in {time.time() - t0:.0f}s")
@@ -279,8 +316,10 @@ class NgramBags:
     """Samples k n-grams per document (with replacement, probability proportional to count), so the mean of their
     embeddings is an unbiased estimate of the document's mean-pooled Aug-Linear feature."""
 
-    def __init__(self, counts, flat, off, k: int, pad_id: int, max_tok: int = 16, seed: int = 0, dedup: bool = False):
-        self.dedup = dedup
+    def __init__(self, counts, flat, off, k: int, pad_id: int, max_tok: int = 16, seed: int = 0, dedup: bool = False,
+                 buckets=(4, 8), pack: bool = False):
+        self.dedup, self.pack = dedup, pack
+        self.edges = [0] + [w for w in buckets if w < max_tok] + [max_tok]  # padded widths of the length groups
         self.C = counts.tocsr()
         self.flat, self.off = flat, off
         self.k, self.pad_id, self.max_tok = k, pad_id, max_tok
@@ -305,8 +344,11 @@ class NgramBags:
         o0, o1 = self.off[cols], self.off[cols + 1]
         L = np.minimum(o1 - o0, self.max_tok)
         long_ = (o1 - o0) > self.max_tok  # keep the final token (e.g. the end-of-text token pooled by 'last')
+        if self.pack:
+            out = self._packed(o0, o1, L, long_)
+            return (out, torch.from_numpy(inv.astype(np.int64)), len(cols)) if self.dedup else out
         groups = []
-        for lo, W in ((0, 4), (4, 8), (8, self.max_tok)):  # width buckets: little padding
+        for lo, W in zip(self.edges[:-1], self.edges[1:]):  # width buckets: little padding
             idx = np.flatnonzero((L > lo) & (L <= W))
             if len(idx) == 0:
                 continue
@@ -323,6 +365,120 @@ class NgramBags:
         return groups
 
 
+def _pack_rows(L, W):
+    """Next-fit packing of sequences (longest first) into rows of width W: (row, column of first token) per sequence."""
+    order = np.argsort(-L, kind="stable")
+    row = np.empty(len(L), np.int64)
+    col = np.empty(len(L), np.int64)
+    r = c = 0
+    for k in order.tolist():
+        l_ = int(L[k])
+        if c + l_ > W:
+            r, c = r + 1, 0
+        row[k], col[k] = r, c
+        c += l_
+    return row, col, (r + 1 if len(L) else 0)
+
+
+def _packed(self, o0, o1, L, long_):
+    """All sequences of a batch packed into rows of width max_tok: token ids, positions restarting at each sequence,
+    segment ids (padding gets its own segment per cell), and the flat index of each sequence's first and last token."""
+    W = self.max_tok
+    row, col, R = _pack_rows(L, W)
+    within = np.arange(int(L.sum())) - np.repeat(np.cumsum(L) - L, L)
+    tgt = np.repeat(row * W + col, L) + within
+    src = np.repeat(o0, L) + within
+    is_last = within == np.repeat(L - 1, L)
+    src = np.where(is_last & np.repeat(long_, L), np.repeat(o1 - 1, L), src)
+    T = np.full(R * W, self.pad_id, np.int64)
+    T[tgt] = self.flat[src]
+    pos = np.zeros(R * W, np.int64)
+    pos[tgt] = within
+    seg = -1 - np.arange(R * W, dtype=np.int64)
+    seg[tgt] = np.repeat(np.arange(len(L)), L)
+    first = row * W + col
+    return {"T": torch.from_numpy(T.reshape(R, W)), "pos": torch.from_numpy(pos.reshape(R, W)),
+            "seg": torch.from_numpy(seg.reshape(R, W)), "first": torch.from_numpy(first),
+            "last": torch.from_numpy(first + L - 1), "L": torch.from_numpy(L.astype(np.int64))}
+
+
+NgramBags._packed = _packed
+
+
+def _block_mask(seg, causal: bool, float_dtype=None):
+    """[R, 1, W, W] attention mask: a token sees the tokens of its own sequence (earlier ones only if causal)."""
+    m = seg[:, :, None] == seg[:, None, :]
+    if causal:
+        m = m & torch.ones(seg.shape[1], seg.shape[1], dtype=torch.bool, device=seg.device).tril()
+    m = m[:, None]
+    if float_dtype is not None:  # additive mask for attention code that adds it to the scores (eager)
+        m = torch.zeros(m.shape, dtype=float_dtype, device=m.device).masked_fill(~m, torch.finfo(float_dtype).min)
+    return m
+
+
+def _pool_packed(h, pk, pooling):
+    hf = h.reshape(-1, h.shape[-1])
+    if pooling == "last":
+        return hf[pk["last"]]
+    if pooling == "cls":
+        return hf[pk["first"]]
+    seg = pk["seg"].reshape(-1)
+    keep = seg >= 0
+    out = torch.zeros((len(pk["L"]), hf.shape[1]), dtype=torch.float32, device=hf.device)
+    out.index_add_(0, seg[keep], hf[keep].float())
+    return (out / pk["L"][:, None]).to(hf.dtype)
+
+
+_PACK_FORMS = [(c, f) for c in (True, False) for f in ("4d_bool", "4d_add", "3d")]
+
+
+def _packed_forward(fwd, enc, pk, how, device):
+    """Forward pass over packed rows; how = (causal, mask format), the format being whatever this model accepts."""
+    causal, form = how
+    T = pk["T"].to(device, non_blocking=True)
+    m = _block_mask(pk["seg"].to(device, non_blocking=True), causal, torch.float32 if form == "4d_add" else None)
+    if form == "3d":
+        m = m[:, 0].long()
+    return fwd(input_ids=T, attention_mask=m, position_ids=pk["pos"].to(device, non_blocking=True)).last_hidden_state
+
+
+@torch.no_grad()
+def _packing_mode(enc, tok, device, pooling, max_tok=16):
+    """(causal, mask format) for which packing several n-grams into one row (block mask, positions restarting at each
+    n-gram) gives the same pooled embeddings as embedding them one by one with this encoder; None if none does."""
+    words = ["the cat", "of the", "a", "new york city", "is", "running fast", "42", "Hello, world"]
+    seqs = [tok(w, add_special_tokens=True)["input_ids"][:max_tok] for w in words]
+    seqs = [s_ for s_ in seqs if len(s_) <= max_tok // 2] or seqs[:1]
+    L = np.array([len(s_) for s_ in seqs])
+    flat = np.concatenate(seqs).astype(np.int64)
+    off = np.concatenate([[0], np.cumsum(L)])
+    was = enc.training
+    enc.eval()
+    try:
+        return _packing_mode_check(enc, tok, device, pooling, max_tok, seqs, L, flat, off)
+    except Exception:  # noqa: BLE001 (anything unexpected: no packing, as before)
+        return None
+    finally:
+        enc.train(was)
+
+
+def _packing_mode_check(enc, tok, device, pooling, max_tok, seqs, L, flat, off):
+    ref = torch.cat([_pool(enc(input_ids=torch.tensor([s_], device=device)).last_hidden_state,
+                           torch.tensor([len(s_)], device=device), pooling) for s_ in seqs]).float()
+    bags = NgramBags.__new__(NgramBags)
+    bags.flat, bags.max_tok, bags.pad_id = flat, max_tok, tok.pad_token_id if tok.pad_token_id is not None else 0
+    pk = bags._packed(off[:-1], off[1:], L, np.zeros(len(L), bool))
+    for how in _PACK_FORMS:
+        try:
+            e = _pool_packed(_packed_forward(enc, enc, pk, how, device), {k: v.to(device) for k, v in pk.items()},
+                             pooling).float()
+        except Exception:
+            continue
+        if float((e - ref).abs().max()) <= 1e-2 * float(ref.abs().max()) + 1e-4:
+            return how
+    return None
+
+
 def _targets(y, kind):
     if kind == "multiclass":
         return torch.as_tensor(np.asarray(y), dtype=torch.long)
@@ -330,11 +486,51 @@ def _targets(y, kind):
     return y[:, None] if y.ndim == 1 else y
 
 
-def _set_attn(enc, impl):
-    if hasattr(enc, "set_attn_implementation"):
-        enc.set_attn_implementation(impl)
-    else:
+def _set_attn(enc, impl) -> bool:
+    """Switch the attention implementation of a loaded model, where this transformers version allows it (newer ones
+    pick the attention function at run time; older ones fix it when the model is built, and are left unchanged)."""
+    if impl is None or getattr(getattr(enc, "config", None), "_attn_implementation", None) in (None, impl):
+        return False
+    try:
+        if hasattr(enc, "set_attn_implementation"):
+            enc.set_attn_implementation(impl)
+            return True
+        from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS  # noqa: F401 (run-time dispatch exists)
+
         enc.config._attn_implementation = impl
+        return True
+    except Exception:
+        return False
+
+
+class _Compiled:
+    """enc run through torch.compile when asked for and available; if compiling fails (old torch, no Triton, an
+    unsupported model), warns once and runs the plain module instead."""
+
+    def __init__(self, mod, enabled: bool):
+        self.mod, self.fn = mod, None
+        if enabled and hasattr(torch, "compile"):
+            try:
+                self.fn = torch.compile(mod, dynamic=True)
+            except Exception as e:  # noqa: BLE001
+                _warn_no_compile(e)
+
+    def __call__(self, *args, **kwargs):
+        if self.fn is not None:
+            try:
+                return self.fn(*args, **kwargs)
+            except Exception as e:  # noqa: BLE001
+                if "out of memory" in str(e).lower():
+                    raise
+                _warn_no_compile(e)
+                self.fn = None
+        return self.mod(*args, **kwargs)
+
+
+def _warn_no_compile(e):
+    import warnings
+
+    warnings.warn(f"torch.compile unavailable here ({type(e).__name__}: {str(e)[:200]}); running without it")
 
 
 @torch.no_grad()
@@ -353,7 +549,8 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
                      batch_size: int = 64, bag_size: int = 64, max_length: int = 256, min_steps: int = 0,
                      optimizer: str = "adamw", grad_checkpointing: bool = False, weight_decay: float = 0.01,
                      warmup: float = 0.05, prefix: str = "", suffix: str = "", seed: int = 0, grad_accum: int = 1,
-                     compile: bool = False, dedup: bool = True, attn_implementation: str = "auto", verbose: bool = True):
+                     compile: bool = False, dedup: bool = True, pack: bool = True, attn_implementation: str = "auto",
+                     lora_rank: int = 0, lora_alpha: float = None, lora_plus_ratio: float = 16.0, verbose: bool = True):
     """Fine-tune `enc` in place on the training labels with a linear head on top of its pooled output.
 
     kind: 'regression' (MSE), 'binary' or 'multilabel' (BCE), 'multiclass' (cross-entropy); y: targets (class indices
@@ -363,16 +560,36 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
     8-bit AdamW, for large models), fp32 weights with bf16 autocast, linear warmup and decay, min_steps optimizer
     steps at least (small datasets get several passes); grad_accum splits each batch into that many micro-batches
     (less GPU memory, same result); compile=True runs the encoder through torch.compile (fused kernels: faster and
-    about half the activation memory); dedup=True (n-gram bags) embeds each distinct sampled n-gram once per batch
-    and reuses it for its repeats (same loss and gradients without dropout; frequent n-grams are drawn many times).
-    The next batches are prepared on a background thread while the GPU trains. attn_implementation (e.g. 'eager',
-    'sdpa', or None to keep the encoder's) switches its attention for fine-tuning only; 'auto' uses 'eager' for
-    n-gram bags (thousands of sequences of a few tokens, where SDPA kernels were about 2x slower and used more memory
-    in our tests) and keeps the encoder's own for documents. Returns the encoder (in eval mode)."""
+    about half the activation memory). The next batches are prepared on a background thread while the GPU trains.
+
+    Speed options for mode='ngram_bags' (all on by default; same loss and gradients up to float rounding):
+    dedup=True embeds each distinct sampled n-gram once per batch and reuses it for its repeats (frequent n-grams are
+    drawn many times); pack=True puts many n-grams in each row of max 16 tokens with a block-diagonal attention mask
+    and positions restarting at each n-gram, so a batch is one forward pass with almost no padding (checked at start
+    against embedding n-grams one by one, for this encoder; skipped if they differ); attn_implementation='auto' uses
+    'eager' attention for these short rows (fastest in our tests) and keeps the encoder's own for documents (or give
+    'sdpa', 'eager', ..., or None to keep the encoder's). lora_rank > 0 trains LoRA adapters (needs peft) on every
+    linear layer instead of all weights, with LoRA+ (the B matrices learn lora_plus_ratio times faster than lr), and
+    merges them into the weights at the end: less memory and faster for large encoders; use a larger lr (e.g. 1e-4).
+    Returns the encoder (in eval mode)."""
     device = next(enc.parameters()).device
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    enc.float().train()
+    pm = None
+    if lora_rank:  # LoRA on every linear layer (peft); LoRA+: the B matrices learn lora_plus_ratio times faster
+        try:
+            from peft import LoraConfig, get_peft_model
+        except ImportError as e:
+            raise ImportError("lora_rank > 0 needs peft: pip install 'imodelsx[lora]'") from e
+
+        enc.train()
+        pm = get_peft_model(enc, LoraConfig(r=lora_rank, lora_alpha=lora_alpha or lora_rank, lora_dropout=0.0,
+                                            target_modules="all-linear"))
+        for n_, p_ in enc.named_parameters():
+            if "lora_" in n_:
+                p_.data = p_.data.float()
+    else:
+        enc.float().train()
     if grad_checkpointing:
         enc.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     pad_id = tok.pad_token_id if tok.pad_token_id is not None else 0
@@ -383,14 +600,22 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
     # dropped (less memory, faster attention kernels). Checked on a padded example rather than assumed.
     use_mask = pooling != "last" or not _right_padding_harmless(enc, tok, device)
     Y = _targets(y, kind)
-    params = list(enc.parameters()) + list(head.parameters())
+    params = [p for p in enc.parameters() if p.requires_grad] + list(head.parameters())
+    groups = [{"params": params}]
+    if lora_rank:
+        lb = [p for n_, p in enc.named_parameters() if p.requires_grad and "lora_B" in n_]
+        rest = [p for n_, p in enc.named_parameters() if p.requires_grad and "lora_B" not in n_] + list(head.parameters())
+        groups = [{"params": rest}, {"params": lb, "lr": lr * lora_plus_ratio}]
     if optimizer == "adamw8bit":
         import bitsandbytes as bnb
 
-        opt = bnb.optim.AdamW8bit(params, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
+        opt = bnb.optim.AdamW8bit(groups, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
     else:
-        opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98),
-                                fused=device.type == "cuda")
+        try:
+            opt = torch.optim.AdamW(groups, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98),
+                                    fused=device.type == "cuda")
+        except (TypeError, RuntimeError):  # torch without fused AdamW (for this device or dtype)
+            opt = torch.optim.AdamW(groups, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
     n = len(Y)
     order = np.concatenate([rng.permutation(n) for _ in range(max(1, math.ceil(epochs)))])[: max(1, int(epochs * n))]
     steps = math.ceil(len(order) / batch_size)
@@ -401,15 +626,18 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
     warm = max(1, int(warmup * steps))
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min((s + 1) / warm, max(0.0, (steps - s) / max(1, steps - warm))))
-    bags = NgramBags(counts, flat, off, bag_size, pad_id, seed=seed, dedup=dedup) if mode == "ngram_bags" else None
-    if mode == "documents" and tok.padding_side == "left":  # _pool assumes right padding
-        raise ValueError("set tokenizer.padding_side = 'right'")
-    attn0 = getattr(enc.config, "_attn_implementation", None)
+    attn0 = getattr(getattr(enc, "config", None), "_attn_implementation", None)
     if attn_implementation == "auto":
         attn_implementation = "eager" if mode == "ngram_bags" else None
-    if attn_implementation and attn_implementation != attn0:
-        _set_attn(enc, attn_implementation)
-    fwd = torch.compile(enc, dynamic=True) if compile else enc
+    switched = _set_attn(enc, attn_implementation)
+    packing = _packing_mode(enc, tok, device, pooling) if (pack and mode == "ngram_bags") else None
+    if verbose and pack and mode == "ngram_bags":
+        print(f"\tpacking n-grams into rows: {packing or 'no (packed embeddings differ for this encoder)'}")
+    bags = (NgramBags(counts, flat, off, bag_size, pad_id, seed=seed, dedup=dedup, pack=packing is not None)
+            if mode == "ngram_bags" else None)
+    if mode == "documents" and tok.padding_side == "left":  # _pool assumes right padding
+        raise ValueError("set tokenizer.padding_side = 'right'")
+    fwd = _Compiled(enc, compile)
     pin = device.type == "cuda"
 
     def cpu_batch(b):
@@ -417,7 +645,10 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
         if bags is not None:
             out = bags.batch(b)
             groups, inv, n_u = out if dedup else (out, None, len(b) * bag_size)
-            groups = [tuple(x.pin_memory() if pin else x for x in g) for g in groups]
+            if packing:
+                groups = {k: (v.pin_memory() if pin else v) for k, v in groups.items()}
+            else:
+                groups = [tuple(x.pin_memory() if pin else x for x in g) for g in groups]
             return groups, inv, n_u
         bt = tok([prefix + texts[i] + suffix for i in b], add_special_tokens=True, truncation=True,
                  max_length=max_length, padding=True, return_tensors="pt")
@@ -427,6 +658,11 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
         if bags is not None:
             groups, inv, n_u = got
             out = None
+            if packing:
+                pk = {k: v.to(device, non_blocking=True) for k, v in groups.items()}
+                out = _pool_packed(_packed_forward(fwd, enc, pk, packing, device), pk, pooling)
+                out = out[:, :dim] if dim else out
+                groups = []
             for idx, T, m, L in groups:
                 kw = {"attention_mask": m.to(device, non_blocking=True)} if use_mask else {}
                 h = fwd(input_ids=T.to(device, non_blocking=True), **kw).last_hidden_state
@@ -484,8 +720,10 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
             loss_acc.zero_()
             it.set_postfix(loss=losses[-1])
     ex.shutdown()
-    if attn_implementation and attn_implementation != attn0:
+    if switched:
         _set_attn(enc, attn0)
+    if pm is not None:  # fold the adapters into the weights: a plain encoder again
+        pm.merge_and_unload()
     if grad_checkpointing:
         enc.gradient_checkpointing_disable()
     enc.eval()

@@ -59,7 +59,8 @@ class TorchLinear(BaseEstimator):
         n_out = int(Y.max()) + 1 if self.kind_ == "multiclass" else Y.shape[1]
         g = torch.Generator().manual_seed(self.seed)
         lin = torch.nn.Linear(X.shape[1], n_out)
-        torch.nn.init.normal_(lin.weight, std=X.shape[1] ** -0.5 * 0.01, generator=g)
+        with torch.no_grad():  # (init.normal_ takes no generator before torch 2.2)
+            lin.weight.copy_(torch.randn(lin.weight.shape, generator=g) * (X.shape[1] ** -0.5 * 0.01))
         torch.nn.init.zeros_(lin.bias)
         lin = lin.to(dev)
         opt = torch.optim.AdamW(lin.parameters(), lr=self.lr, weight_decay=self.weight_decay)

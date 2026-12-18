@@ -159,3 +159,51 @@ def test_ngram_bags_dedup_same_samples():
     ra, ru = rows(a, len(docs) * 16), rows(g, n_u)
     assert n_u < len(docs) * 16
     assert ra == [ru[j] for j in inv.tolist()]
+
+
+def test_packed_ngrams_match_one_by_one():
+    """pack=True: n-grams packed into rows (block mask, restarting positions) give the same pooled embeddings."""
+    import torch
+    from transformers import AutoModel, AutoTokenizer
+
+    from imodelsx.auglinear import fast
+
+    tok = AutoTokenizer.from_pretrained("bert-base-uncased")
+    enc = AutoModel.from_pretrained("bert-base-uncased").float().eval()
+    X = ["the quick brown fox jumps over the lazy dog", "new york city is big", "hello world, hello again!"] * 3
+    vocab, C = fast.count_ngrams(X)
+    flat, off = fast.tokenize_strings(tok, vocab)
+    how = fast._packing_mode(enc, tok, torch.device("cpu"), "mean")
+    assert how is not None and how[0] is False  # BERT attends both ways
+    g, inv, n = fast.NgramBags(C, flat, off, 8, tok.pad_token_id, seed=1, dedup=True).batch(np.arange(4))
+    pk, inv2, n2 = fast.NgramBags(C, flat, off, 8, tok.pad_token_id, seed=1, dedup=True, pack=True).batch(np.arange(4))
+    assert n == n2 and torch.equal(inv, inv2) and pk["T"].shape[0] < n
+    with torch.no_grad():
+        ref = torch.empty(n, enc.config.hidden_size)
+        for idx, T, m, L in g:
+            ref[idx] = fast._pool(enc(input_ids=T, attention_mask=m).last_hidden_state, L, "mean")
+        e = fast._pool_packed(fast._packed_forward(enc, enc, pk, how, "cpu"), pk, "mean")
+    assert torch.allclose(e, ref, atol=1e-4)
+
+
+def test_compile_failure_falls_back(monkeypatch):
+    """If torch.compile is missing or fails, the plain module runs instead (with a warning)."""
+    import torch
+
+    from imodelsx.auglinear import fast
+
+    mod = torch.nn.Linear(3, 2)
+    x = torch.randn(4, 3)
+
+    def broken(m, **kw):
+        def f(*a, **k):
+            raise RuntimeError("no triton")
+        return f
+
+    monkeypatch.setattr(torch, "compile", broken)
+    run = fast._Compiled(mod, True)
+    with pytest.warns(UserWarning, match="torch.compile unavailable"):
+        assert torch.equal(run(x), mod(x))
+    assert run.fn is None and torch.equal(run(x), mod(x))
+    monkeypatch.delattr(torch, "compile")
+    assert torch.equal(fast._Compiled(mod, True)(x), mod(x))
