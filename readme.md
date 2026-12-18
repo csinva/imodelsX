@@ -262,6 +262,7 @@ In the Luxical 2.0 classification suite (8 tasks), this recipe with Qwen3-Embedd
 Speed defaults (on unless turned off; each checks itself and falls back on models or library versions where it does not apply):
 - Fine-tuning on n-gram bags embeds each distinct sampled n-gram once per batch (`dedup`), packs many n-grams into each row of 16 tokens with a block-diagonal attention mask (`pack`; used only if packed and one-by-one embeddings agree for the model), and uses eager attention for these short rows: 3-6x less fine-tuning time than imodelsx 1.1.0 on the 8 Luxical 2.0 tasks (Qwen3-Embedding-0.6B and 4B, H100), with scores within seed-to-seed variation.
 - Embedding the n-gram dictionary uses eager attention and, on a single GPU with a large dictionary, `torch.compile` (falls back to plain PyTorch if compiling fails): up to 2.4x faster on large dictionaries.
+- Tokenizing the n-grams calls the Rust tokenizer directly for their words (3.4x faster than through transformers on 23M words; checked against full tokenization on a sample). Document features and the folding of the linear model into per-n-gram scores run through torch on a GPU when available (CPU otherwise), and `fit_linear` reuses the standardized features, so refits with another `linear_model` cost little beyond training it.
 - `finetune_kwargs=dict(lora_rank=32, lr=1e-4)` trains LoRA adapters with LoRA+ instead of all weights (`pip install 'imodelsx[lora]'`), then merges them: less GPU memory and faster for large models.
 
 # KAN

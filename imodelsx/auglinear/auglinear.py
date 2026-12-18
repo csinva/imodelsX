@@ -528,7 +528,8 @@ before calling predict."
         del enc, flat, off
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        self._features_train = fast.pool_counts(counts, self.ngram_embs_, mean=self.ngram_pooling == "mean")
+        self._features_train = fast.pool_counts(counts, self.ngram_embs_, mean=self.ngram_pooling == "mean",
+                                                device=self._array_device())
         self._y_train = y_enc
         t0 = time.time()
         self.fit_linear(eval_set=eval_set, verbose=verbose)
@@ -557,7 +558,13 @@ before calling predict."
 
         check_is_fitted(self, "ngram_embs_")
         counts = fast.count_ngrams(list(X), self.ngrams, self.all_ngrams or self.ngrams == 1, vocab=self._vocab_index())
-        return fast.pool_counts(counts, self.ngram_embs_, mean=self.ngram_pooling == "mean")
+        return fast.pool_counts(counts, self.ngram_embs_, mean=self.ngram_pooling == "mean", device=self._array_device())
+
+    def _array_device(self):
+        """Device for the large array products (document features, folding): the first of `devices`, else a GPU if
+        available. Lists or tuples of devices only; on any GPU error the products fall back to CPU."""
+        devs = getattr(self, "devices", None)
+        return devs[0] if devs else None
 
     def _vocab_index(self):
         if getattr(self, "_vocab_index_", None) is None:
@@ -572,9 +579,13 @@ before calling predict."
         from imodelsx.auglinear.linear import TorchLinear
 
         F = self._features_train
-        self.mu_ = F.mean(0, dtype=np.float64)
-        self.sd_ = F.std(0, dtype=np.float64) + 1e-6
-        Z = ((F - self.mu_) / self.sd_).astype(np.float32)
+        zc = getattr(self, "_z_cache", None)
+        if zc is None or zc[0] is not F:  # standardized train features: computed once, reused by every refit
+            mu = F.mean(0, dtype=np.float64)
+            sd = F.std(0, dtype=np.float64) + 1e-6
+            zc = (F, mu, sd, ((F - mu) / sd).astype(np.float32))
+            self._z_cache = zc
+        _, self.mu_, self.sd_, Z = zc
         est = linear_model if linear_model is not None else self.linear_model
         if est is None:
             est = (RidgeCV() if self.kind_ == "regression" else TorchLinear(kind="multilabel")
@@ -584,17 +595,18 @@ before calling predict."
         kw = {}
         if eval_set is not None and "eval_set" in inspect.signature(est.fit).parameters:
             cache = getattr(self, "_eval_cache", None)
-            if cache is None or cache[0] is not eval_set[0]:  # features of the same eval texts are reused
-                cache = (eval_set[0], self.transform(eval_set[0]))
+            if cache is None or cache[0] is not eval_set[0] or cache[1] is not F:  # same eval texts: reused
+                Fv = self.transform(eval_set[0])
+                cache = (eval_set[0], F, ((Fv - self.mu_) / self.sd_).astype(np.float32))
                 self._eval_cache = cache
-            Zv = ((cache[1] - self.mu_) / self.sd_).astype(np.float32)
+            Zv = cache[2]
             kw["eval_set"] = (Zv, self._encode_y(eval_set[1])[1])
         warnings.filterwarnings("ignore", category=ConvergenceWarning)
         est.fit(Z, self._y_train, **kw)
         self.linear = est
         W = np.atleast_2d(np.asarray(est.coef_, np.float64))
         b = np.atleast_1d(np.asarray(est.intercept_, np.float64))
-        coef, const = fold_blocks(self.ngram_embs_, self.mu_, self.sd_, W, b)
+        coef, const = fold_blocks(self.ngram_embs_, self.mu_, self.sd_, W, b, device=self._array_device())
         self.coef_ngrams_ = coef  # [n_ngrams, n_outputs]
         if getattr(self, "_gram_keys", None) is None:  # n-gram hashes: computed once, reused by every refit
             from imodelsx.auglinear.fastdict import gram_keys
@@ -632,6 +644,7 @@ before calling predict."
         state = self.__dict__.copy()
         state["_vocab_index_"] = None  # rebuilt on demand
         state["_eval_cache"] = None
+        state["_z_cache"] = None  # standardized features, recomputed on the next refit
         state["_gram_keys"] = None  # n-gram hashes, recomputed on the next refit
         return state
 

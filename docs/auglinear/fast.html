@@ -383,24 +383,33 @@ merges them into the weights at the end: less memory and faster for large encode
 Returns the encoder (in eval mode).</p></div>
 </dd>
 <dt id="imodelsx.auglinear.fast.fold_blocks"><code class="name flex">
-<span>def <span class="ident">fold_blocks</span></span>(<span>E, mu, sd, W, b, block: int = 262144)</span>
+<span>def <span class="ident">fold_blocks</span></span>(<span>E, mu, sd, W, b, block: int = 262144, device=None)</span>
 </code></dt>
 <dd>
 <details class="source">
 <summary>
 <span>Expand source code</span>
 </summary>
-<pre><code class="python">def fold_blocks(E, mu, sd, W, b, block: int = 262144):
+<pre><code class="python">def fold_blocks(E, mu, sd, W, b, block: int = 262144, device=None):
     &#34;&#34;&#34;imodelsx.auglinear.fastdict.fold for a large (e.g. float16) E, block by block: per-n-gram scores [V, C] and the
-    constant [C].&#34;&#34;&#34;
+    constant [C]. Runs through torch (GPU if available, else all CPU threads); falls back to CPU on a GPU error.&#34;&#34;&#34;
     Ws = (W / sd[None, :]).T.astype(np.float32)
     coef = np.empty((E.shape[0], Ws.shape[1]), np.float32)
-    for a in range(0, E.shape[0], block):
-        coef[a: a + block] = np.asarray(E[a: a + block], np.float32) @ Ws
+    dev = _default_device(device)
+    for d in ([dev, torch.device(&#34;cpu&#34;)] if dev.type != &#34;cpu&#34; else [dev]):
+        try:
+            Wt = torch.from_numpy(Ws).to(d)
+            for a in range(0, E.shape[0], block):
+                e = torch.from_numpy(np.ascontiguousarray(E[a: a + block])).to(d)
+                coef[a: a + block] = (e.float() @ Wt).cpu().numpy()
+            break
+        except Exception:  # noqa: BLE001
+            if d.type == &#34;cpu&#34;:
+                raise
     return coef, (b - (mu / sd) @ W.T).astype(np.float32)</code></pre>
 </details>
 <div class="desc"><p>imodelsx.auglinear.fastdict.fold for a large (e.g. float16) E, block by block: per-n-gram scores [V, C] and the
-constant [C].</p></div>
+constant [C]. Runs through torch (GPU if available, else all CPU threads); falls back to CPU on a GPU error.</p></div>
 </dd>
 <dt id="imodelsx.auglinear.fast.load_encoder"><code class="name flex">
 <span>def <span class="ident">load_encoder</span></span>(<span>checkpoint: str, device='cuda', dtype=torch.bfloat16)</span>
@@ -420,28 +429,47 @@ constant [C].</p></div>
 <div class="desc"></div>
 </dd>
 <dt id="imodelsx.auglinear.fast.pool_counts"><code class="name flex">
-<span>def <span class="ident">pool_counts</span></span>(<span>counts, E, mean: bool = True, block: int = 262144)</span>
+<span>def <span class="ident">pool_counts</span></span>(<span>counts, E, mean: bool = True, block: int = 262144, device=None)</span>
 </code></dt>
 <dd>
 <details class="source">
 <summary>
 <span>Expand source code</span>
 </summary>
-<pre><code class="python">def pool_counts(counts, E, mean: bool = True, block: int = 262144):
+<pre><code class="python">def pool_counts(counts, E, mean: bool = True, block: int = 262144, device=None):
     &#34;&#34;&#34;Document features counts @ E ([n_docs, d] float32), divided by each document&#39;s number of n-gram occurrences
-    if mean. E may be float16; it is converted block by block (never all at once).&#34;&#34;&#34;
+    if mean. E may be float16; it is converted block by block (never all at once). On a GPU (device, default: CUDA if
+    available) the sparse products run there block by block; on any GPU error it falls back to scipy on CPU.&#34;&#34;&#34;
     C = counts.tocsc()
-    out = np.zeros((C.shape[0], E.shape[1]), np.float32)
-    for a in range(0, C.shape[0] and C.shape[1], block):
-        c = C[:, a: a + block]
-        if c.nnz:
-            out += np.asarray(c @ np.asarray(E[a: a + block], np.float32), np.float32)
+    dev = _default_device(device)
+    out = None
+    if dev.type == &#34;cuda&#34; and C.shape[0] and C.shape[1]:
+        try:
+            acc = torch.zeros((C.shape[0], E.shape[1]), dtype=torch.float32, device=dev)
+            for a in range(0, C.shape[1], block):
+                c = C[:, a: a + block].tocsr()
+                if not c.nnz:
+                    continue
+                ct = torch.sparse_csr_tensor(torch.from_numpy(c.indptr.astype(np.int64)), torch.from_numpy(c.indices.astype(np.int64)),
+                                             torch.from_numpy(c.data.astype(np.float32)), size=c.shape).to(dev)
+                acc += ct @ torch.from_numpy(np.ascontiguousarray(E[a: a + block])).to(dev).float()
+            out = acc.cpu().numpy()
+            del acc
+        except Exception:  # noqa: BLE001 (no GPU memory, sparse kernels missing on old torch, ...)
+            out = None
+    if out is None:
+        out = np.zeros((C.shape[0], E.shape[1]), np.float32)
+        for a in range(0, C.shape[0] and C.shape[1], block):
+            c = C[:, a: a + block]
+            if c.nnz:
+                out += np.asarray(c @ np.asarray(E[a: a + block], np.float32), np.float32)
     if mean:
         out /= np.maximum(np.asarray(counts.sum(1)).ravel(), 1)[:, None].astype(np.float32)
     return out</code></pre>
 </details>
 <div class="desc"><p>Document features counts @ E ([n_docs, d] float32), divided by each document's number of n-gram occurrences
-if mean. E may be float16; it is converted block by block (never all at once).</p></div>
+if mean. E may be float16; it is converted block by block (never all at once). On a GPU (device, default: CUDA if
+available) the sparse products run there block by block; on any GPU error it falls back to scipy on CPU.</p></div>
 </dd>
 <dt id="imodelsx.auglinear.fast.tokenize_strings"><code class="name flex">
 <span>def <span class="ident">tokenize_strings</span></span>(<span>tok,<br>strings,<br>prefix: str = '',<br>suffix: str = '',<br>max_length: int = 64,<br>chunk: int = 100000,<br>check: int = 20000,<br>seed: int = 0)</span>

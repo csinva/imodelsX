@@ -207,3 +207,23 @@ def test_compile_failure_falls_back(monkeypatch):
     assert run.fn is None and torch.equal(run(x), mod(x))
     monkeypatch.delattr(torch, "compile")
     assert torch.equal(fast._Compiled(mod, True)(x), mod(x))
+
+
+def test_pool_and_fold_match_numpy():
+    """pool_counts and fold_blocks (torch, GPU when present) equal plain numpy products."""
+    import scipy.sparse as sp
+    import torch
+
+    from imodelsx.auglinear import fast
+
+    rng = np.random.default_rng(0)
+    C = sp.random(50, 700, density=0.05, format="csr", random_state=0).astype(np.float32)
+    E = rng.standard_normal((700, 16)).astype(np.float16)
+    ref = (C @ E.astype(np.float32)) / np.maximum(np.asarray(C.sum(1)).ravel(), 1)[:, None]
+    W, b = rng.standard_normal((3, 16)), rng.standard_normal(3)
+    mu, sd = rng.standard_normal(16), rng.random(16) + 0.5
+    cref = E.astype(np.float64) @ (W / sd[None, :]).T
+    for dev in ["cpu"] + (["cuda"] if torch.cuda.is_available() else []):
+        assert np.allclose(fast.pool_counts(C, E, block=256, device=dev), ref, atol=1e-4)
+        coef, const = fast.fold_blocks(E, mu, sd, W, b, block=256, device=dev)
+        assert np.allclose(coef, cref, atol=1e-3) and np.allclose(const, b - (mu / sd) @ W.T, atol=1e-4)
