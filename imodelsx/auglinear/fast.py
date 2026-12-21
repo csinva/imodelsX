@@ -67,6 +67,10 @@ def count_ngrams(texts, ngrams: int = 2, all_ngrams: bool = True, vocab=None, mi
         return grams, C
     df = np.bincount(C.indices, minlength=V)
     keep = np.flatnonzero(df >= min_frequency)
+    if len(keep) == 0:
+        import warnings
+        warnings.warn(f"no n-gram occurs in {min_frequency} or more documents; keeping all n-grams")
+        return grams, C
     new_col = np.full(V, -1, np.int64)
     new_col[keep] = np.arange(len(keep))
     col = new_col[C.indices]
@@ -250,17 +254,26 @@ def _tokenize_composed(tok, grams, max_length):
     if len(tail):
         it = (pa + a_len + b_len)[:, None] + np.arange(len(tail))[None, :]
         flat[it.ravel()] = np.tile(tail, len(grams))
+    _tokenize_composed.last_prefix = (i1, (len(head) + a_len).astype(np.int64))  # first-word group, prefix length
     return flat, off
 
 
 def tokenize_strings(tok, strings, prefix: str = "", suffix: str = "", max_length: int = 64, chunk: int = 100_000,
-                     check: int = 20_000, seed: int = 0):
+                     check: int = 20_000, seed: int = 0, return_prefix: bool = False):
     """Token ids of each string as one flat int32 array plus offsets (string j = flat[off[j]:off[j + 1]]).
 
     For word n-grams (no prefix or suffix, at most one space each) and a tokenizer that splits words before
     sub-word merges (BPE and WordPiece models do), the n-grams are tokenized from their words (_tokenize_composed:
     one tokenizer call per distinct word instead of per n-gram). This is checked against tokenizing directly on
-    `check` random strings and used only if they all agree; otherwise every string is tokenized directly."""
+    `check` random strings and used only if they all agree; otherwise every string is tokenized directly.
+    return_prefix=True also returns (first-word group per string, number of leading tokens it shares with the other
+    strings of its group) when the n-grams were composed, else None; embed_ngrams uses it to compute each shared
+    prefix once."""
+    flat, off, pre = _tokenize_strings(tok, strings, prefix, suffix, max_length, chunk, check, seed)
+    return (flat, off, pre) if return_prefix else (flat, off)
+
+
+def _tokenize_strings(tok, strings, prefix, suffix, max_length, chunk, check, seed):
     strings = list(strings)
     if not prefix and not suffix and len(strings) > 4 * check and all(s.count(" ") <= 1 for s in strings[:1000]):
         sample = [strings[j] for j in np.random.default_rng(seed).choice(len(strings), check, replace=False)]
@@ -271,8 +284,9 @@ def tokenize_strings(tok, strings, prefix: str = "", suffix: str = "", max_lengt
         except ValueError:
             ok = False
         if ok:
-            return _tokenize_composed(tok, strings, max_length)
-    return _tokenize_direct(tok, strings, prefix, suffix, max_length, chunk=chunk)
+            flat, off = _tokenize_composed(tok, strings, max_length)
+            return flat, off, _tokenize_composed.last_prefix
+    return (*_tokenize_direct(tok, strings, prefix, suffix, max_length, chunk=chunk), None)
 
 
 def _pool(h, lens, pooling):
@@ -326,14 +340,205 @@ def _embed_shard(enc, flat, off, idx, pooling, dim, device, token_budget, fwd=No
     return out
 
 
+# ---- shared prefixes: 'a', 'a b1', 'a b2', ... start with the same tokens; a causal encoder computes them once ----
+def _tree_layout_py():
+    import numba as nb
+
+    @nb.njit(cache=True)
+    def layout(order, group, plen, glen, W):
+        n = len(order)
+        brow = np.empty(n, np.int64)
+        bcol = np.empty(n, np.int64)
+        tree = np.empty(n, np.int64)
+        prow = np.empty(n, np.int64)
+        pcol = np.empty(n, np.int64)
+        psrc = np.empty(n, np.int64)
+        k = 0
+        r = 0
+        c = 0
+        cur = -1
+        for t in range(n):
+            j = order[t]
+            p = plen[j]
+            b = glen[j] - p
+            if group[j] != cur or c + b > W:  # a new prefix instance (new group, or the group's row is full)
+                if c + p + b > W:
+                    r += 1
+                    c = 0
+                prow[k] = r
+                pcol[k] = c
+                psrc[k] = j
+                k += 1
+                c += p
+                cur = group[j]
+            brow[t] = r
+            bcol[t] = c
+            tree[t] = k - 1
+            c += b
+        return brow, bcol, tree, prow[:k], pcol[:k], psrc[:k], r + 1
+
+    return layout
+
+
+_TREE_LAYOUT = None
+
+
+def _tree_rows(off, group, plen, W, idx=None):
+    """Rows of width W holding prefix trees: per group, its prefix tokens once (again in each row it continues on),
+    then each member's remaining tokens (a branch). Strings with nothing after the prefix keep their last token as
+    a branch of a group of their own."""
+    global _TREE_LAYOUT
+    if _TREE_LAYOUT is None:
+        _TREE_LAYOUT = _tree_layout_py()
+    glen = (off[1:] - off[:-1]).astype(np.int64)
+    plen = np.asarray(plen, np.int64).copy()
+    group = np.asarray(group, np.int64).copy()
+    lone = plen >= glen
+    plen[lone] = glen[lone] - 1
+    group[lone] = group.max(initial=0) + 1 + np.flatnonzero(lone)
+    idx = np.arange(len(glen)) if idx is None else np.asarray(idx, np.int64)  # strings to lay out (each at most W tokens)
+    order = idx[np.argsort(group[idx], kind="stable")]
+    brow, bcol, tree, prow, pcol, psrc, R = _TREE_LAYOUT(order, group, plen, glen, W)
+    return dict(order=order, plen=plen, glen=glen, brow=brow, bcol=bcol, tree=tree, prow=prow, pcol=pcol, psrc=psrc, R=R, W=W)
+
+
+def _tree_batch(L, flat, off, r0, r1, pad_id):
+    """Token ids, positions, prefix-instance and branch ids [r1 - r0, W] of rows r0..r1, and per string (in L['order']
+    order, restricted to these rows) the flat cell indices to pool."""
+    W = L["W"]
+    R = r1 - r0
+    T = np.full(R * W, pad_id, np.int64)
+    pos = np.zeros(R * W, np.int64)
+    tree = -1 - np.arange(R * W, dtype=np.int64)  # padding: a tree of its own (sees only itself)
+    br = np.full(R * W, -2, np.int64)
+    pk = np.flatnonzero((L["prow"] >= r0) & (L["prow"] < r1))
+    p = L["plen"][L["psrc"][pk]]
+    w = np.arange(p.sum()) - np.repeat(np.cumsum(p) - p, p)
+    cell = np.repeat((L["prow"][pk] - r0) * W + L["pcol"][pk], p) + w
+    T[cell] = flat[np.repeat(off[L["psrc"][pk]], p) + w]
+    pos[cell] = w
+    tree[cell] = np.repeat(pk, p)
+    br[cell] = -1
+    bt = np.flatnonzero((L["brow"] >= r0) & (L["brow"] < r1))
+    j = L["order"][bt]
+    pj, b = L["plen"][j], L["glen"][j] - L["plen"][j]
+    w = np.arange(b.sum()) - np.repeat(np.cumsum(b) - b, b)
+    start = (L["brow"][bt] - r0) * W + L["bcol"][bt]
+    cell = np.repeat(start, b) + w
+    T[cell] = flat[np.repeat(off[j] + pj, b) + w]
+    pos[cell] = np.repeat(pj, b) + w
+    tree[cell] = np.repeat(L["tree"][bt], b)
+    br[cell] = np.repeat(j, b)
+    first = (L["prow"][L["tree"][bt]] - r0) * W + L["pcol"][L["tree"][bt]]
+    return (T.reshape(R, W), pos.reshape(R, W), tree.reshape(R, W), br.reshape(R, W)), j, start + b - 1, first
+
+
+def _tree_mask(tree, br, form):
+    W = tree.shape[1]
+    m = (tree[:, :, None] == tree[:, None, :]) & ((br[:, None, :] == -1) | (br[:, :, None] == br[:, None, :]))
+    m = (m & torch.ones(W, W, dtype=torch.bool, device=tree.device).tril())[:, None]
+    if form == "4d_add":
+        m = torch.zeros(m.shape, dtype=torch.float32, device=m.device).masked_fill(~m, torch.finfo(torch.float32).min)
+    return m
+
+
+def _tree_pool(h, last, first, tree, br, glen_j, j, pooling):
+    hf = h.reshape(-1, h.shape[-1])
+    if pooling == "last":
+        return hf[last]
+    if pooling == "cls":
+        return hf[first]
+    # mean over the prefix (shared) + the branch: sums per prefix instance and per branch
+    tf, bf = tree.reshape(-1), br.reshape(-1)
+    pre = bf == -1
+    tid = tf[last]  # prefix instance of each string = tree id at its last cell (its prefix may be empty)
+    ut = torch.unique(torch.cat([tf[pre], tid]))
+    psum = torch.zeros((len(ut), hf.shape[1]), dtype=torch.float32, device=hf.device).index_add_(
+        0, torch.searchsorted(ut, tf[pre]), hf[pre].float())
+    isb = bf >= 0
+    ub, binv = torch.unique(bf[isb], return_inverse=True)
+    bsum = torch.zeros((len(ub), hf.shape[1]), dtype=torch.float32, device=hf.device).index_add_(0, binv, hf[isb].float())
+    out = psum[torch.searchsorted(ut, tid)] + bsum[torch.searchsorted(ub, j)]
+    return (out / glen_j[:, None]).to(hf.dtype)
+
+
+@torch.no_grad()
+def _tree_mode(enc, tok, device, pooling, W=64):
+    """Mask format ('4d_bool' or '4d_add') for which shared-prefix rows give the same pooled embeddings as embedding
+    the strings one by one with this (causal) encoder; None if neither does (e.g. a bidirectional encoder)."""
+    grams = ["the", "the cat", "the dog", "new", "new york", "new year", "of the", "a", "running fast", "York city"]
+    try:
+        flat, off = _tokenize_composed(tok, grams, 64)
+        group, plen = _tokenize_composed.last_prefix
+        was = enc.training
+        enc.eval()
+        try:
+            ref = torch.cat([_pool(enc(input_ids=torch.from_numpy(flat[off[k]:off[k + 1]].astype(np.int64))[None].to(device)).last_hidden_state,
+                                   torch.tensor([off[k + 1] - off[k]], device=device), pooling) for k in range(len(grams))]).float()
+            L = _tree_rows(off, group, plen, W)
+            (T, pos, tree, br), j, last, first = _tree_batch(L, flat, off, 0, L["R"], tok.pad_token_id or 0)
+            tt = [torch.from_numpy(x).to(device) for x in (T, pos, tree, br)]
+            for form in ("4d_bool", "4d_add"):
+                try:
+                    h = enc(input_ids=tt[0], attention_mask=_tree_mask(tt[2], tt[3], form), position_ids=tt[1]).last_hidden_state
+                except Exception:  # noqa: BLE001
+                    continue
+                e = torch.empty_like(ref)
+                gl = torch.from_numpy(L["glen"][j]).to(device)
+                e[torch.from_numpy(j).to(device)] = _tree_pool(h, torch.from_numpy(last).to(device), torch.from_numpy(first).to(device),
+                                                               tt[2], tt[3], gl, torch.from_numpy(j).to(device), pooling).float()
+                if float(F.cosine_similarity(e, ref, dim=-1).min()) >= 0.999:
+                    return form
+            return None
+        finally:
+            enc.train(was)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@torch.inference_mode()
+def _embed_tree_shard(enc, fwd, flat, off, L, r0, r1, pooling, dim, device, token_budget, form, pad_id, out):
+    rows = max(1, token_budget // L["W"])
+    pin = torch.device(device).type == "cuda"
+    pending = None
+    for a in range(r0, r1, rows):
+        (T, pos, tree, br), j, last, first = _tree_batch(L, flat, off, a, min(a + rows, r1), pad_id)
+        tt = [torch.from_numpy(x) for x in (T, pos, tree, br, j, last, first, L["glen"][j])]
+        tt = [(x.pin_memory() if pin else x).to(device, non_blocking=True) for x in tt]
+        h = fwd(input_ids=tt[0], attention_mask=_tree_mask(tt[2], tt[3], form), position_ids=tt[1]).last_hidden_state
+        e = _tree_pool(h, tt[5], tt[6], tt[2], tt[3], tt[7], tt[4], pooling)
+        e = (e[:, :dim] if dim else e).to(torch.float16)
+        if out[0] is None:
+            out[0] = np.empty((len(off) - 1, e.shape[1]), np.float16)
+        if not pin:
+            out[0][j] = e.numpy()
+            continue
+        host = torch.empty(e.shape, dtype=e.dtype, pin_memory=True)
+        host.copy_(e, non_blocking=True)
+        ev = torch.cuda.Event()
+        ev.record()
+        if pending is not None:
+            pending[2].synchronize()
+            out[0][pending[0]] = pending[1].numpy()
+        pending = (j, host, ev)
+    if pending is not None:
+        pending[2].synchronize()
+        out[0][pending[0]] = pending[1].numpy()
+
+
 def embed_ngrams(enc, flat, off, pooling: str = "mean", dim=None, devices=None, token_budget: int = 131072,
-                 compile="auto", attn_implementation: str = "auto", verbose: bool = True):
+                 compile="auto", attn_implementation: str = "auto", tok=None, prefix=None, tree_width: int = 64,
+                 verbose: bool = True):
     """Embeddings [n_strings, d] (float16) of pre-tokenized strings. devices: list of torch devices; the encoder is
     copied to each and the strings are split over them. Strings are batched by token length (no padding, no mask)
     and results are copied back while the GPU runs the next batch. attn_implementation='auto' uses eager attention
     for these short sequences (or give 'sdpa', ..., or None to keep the encoder's); compile='auto' runs the encoder
     through torch.compile on a single CUDA device when there are over 5M tokens (eager + compile was 1.6-2.1x
-    faster than SDPA in our tests; compiling takes about a minute). The encoder's own attention is restored after."""
+    faster than SDPA in our tests; compiling takes about a minute). The encoder's own attention is restored after.
+    With tok and prefix (tokenize_strings(..., return_prefix=True)), strings that start with the same tokens ('a',
+    'a b1', 'a b2', ...) share one copy of them in rows of tree_width tokens, each continuation attending to the shared
+    prefix and itself (35-40% fewer tokens on word bigrams); used only if this gives the same embeddings as one by one
+    for the encoder (causal models), checked at start."""
     import copy
 
     n = len(off) - 1
@@ -348,21 +553,53 @@ def embed_ngrams(enc, flat, off, pooling: str = "mean", dim=None, devices=None, 
     attn0 = [getattr(getattr(e, "config", None), "_attn_implementation", None) for e in encs]
     switched = [_set_attn(e, attn_implementation) for e in encs]
     fwds = [_Compiled(e, bool(compile)) for e in encs]
+    form = _tree_mode(encs[0], tok, devices[0], pooling, tree_width) if (tok is not None and prefix is not None and n) else None
     try:
-        with ThreadPoolExecutor(len(devices)) as ex:
-            outs = list(ex.map(lambda k: _embed_shard(encs[k], flat, off, shards[k], pooling, dim, devices[k],
-                                                      token_budget, fwds[k]), range(len(devices))))
+        if form is not None:
+            fits = (off[1:] - off[:-1]) <= tree_width
+            L = _tree_rows(off, prefix[0], prefix[1], tree_width, np.flatnonzero(fits))
+            bounds = np.linspace(0, L["R"], len(devices) + 1).astype(np.int64)
+            holder = [None]
+            d_out = dim or getattr(getattr(enc, "config", None), "hidden_size", None)
+            if d_out:
+                holder[0] = np.empty((n, d_out), np.float16)
+            pad = tok.pad_token_id if tok.pad_token_id is not None else 0
+            with ThreadPoolExecutor(len(devices)) as ex:
+                list(ex.map(lambda k: _embed_tree_shard(encs[k], fwds[k], flat, off, L, bounds[k], bounds[k + 1], pooling,
+                                                        dim, devices[k], token_budget, form, pad, holder), range(len(devices))))
+            long_ = np.flatnonzero(~fits)  # longer than a row: one by one
+            if len(long_):
+                e = _embed_shard(encs[0], flat, off, long_, pooling, dim, devices[0], token_budget, fwds[0])
+                if holder[0] is None:
+                    holder[0] = np.empty((n, e.shape[1]), np.float16)
+                holder[0][long_] = e
+            res = holder[0] if holder[0] is not None else np.zeros((0, 0), np.float16)
+            ntok = L["R"] * tree_width + int((off[long_ + 1] - off[long_]).sum())
+        else:
+            with ThreadPoolExecutor(len(devices)) as ex:
+                outs = list(ex.map(lambda k: _embed_shard(encs[k], flat, off, shards[k], pooling, dim, devices[k],
+                                                          token_budget, fwds[k]), range(len(devices))))
+            outs = [o for o in outs if o is not None]
+            res = np.concatenate(outs) if outs else np.zeros((0, 0), np.float16)
+            ntok = int(off[-1])
     finally:
         for e, a0, sw in zip(encs, attn0, switched):
             if sw:
                 _set_attn(e, a0)
-    outs = [o for o in outs if o is not None]
     if verbose:
-        print(f"\tembedded {n:,} n-grams ({int(off[-1]):,} tokens) on {len(devices)} device(s) in {time.time() - t0:.0f}s")
-    return np.concatenate(outs) if outs else np.zeros((0, 0), np.float16)
+        how = f"shared prefixes: {ntok:,} row cells" if form else "one by one"
+        print(f"\tembedded {n:,} n-grams ({int(off[-1]):,} tokens; {how}) on {len(devices)} device(s) in {time.time() - t0:.0f}s")
+    return res
 
 
 # ---- fine-tuning ----------------------------------------------------------------------------------------------------
+def default_ngram_max_tokens(off, max_length: int = 256) -> int:
+    """Tokens kept per n-gram when fine-tuning on n-gram bags: the longest tokenized n-gram (offsets off), at least 16
+    and at most max_length."""
+    longest = int(np.max(np.diff(off))) if len(off) > 1 else 1
+    return int(min(max_length, max(16, longest)))
+
+
 class NgramBags:
     """Samples k n-grams per document (with replacement, probability proportional to count), so the mean of their
     embeddings is an unbiased estimate of the document's mean-pooled Aug-Linear feature."""
@@ -601,7 +838,8 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
                      optimizer: str = "adamw", grad_checkpointing: bool = False, weight_decay: float = 0.01,
                      warmup: float = 0.05, prefix: str = "", suffix: str = "", seed: int = 0, grad_accum: int = 1,
                      compile: bool = False, dedup: bool = True, pack: bool = True, attn_implementation: str = "auto",
-                     lora_rank: int = 0, lora_alpha: float = None, lora_plus_ratio: float = 16.0, verbose: bool = True):
+                     lora_rank: int = 0, lora_alpha: float = None, lora_plus_ratio: float = 16.0, verbose: bool = True,
+                     ngram_max_tokens: int = None):
     """Fine-tune `enc` in place on the training labels with a linear head on top of its pooled output.
 
     kind: 'regression' (MSE), 'binary' or 'multilabel' (BCE), 'multiclass' (cross-entropy); y: targets (class indices
@@ -622,6 +860,9 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
     'sdpa', 'eager', ..., or None to keep the encoder's). lora_rank > 0 trains LoRA adapters (needs peft) on every
     linear layer instead of all weights, with LoRA+ (the B matrices learn lora_plus_ratio times faster than lr), and
     merges them into the weights at the end: less memory and faster for large encoders; use a larger lr (e.g. 1e-4).
+    ngram_max_tokens (mode='ngram_bags'): an n-gram longer than this keeps its first ngram_max_tokens - 1 tokens and its
+    last one; by default the longest tokenized n-gram (at least 16, at most max_length), so n-grams after a long
+    embedding prefix are seen whole (a fixed 16 cut prefixed n-grams down to the prefix alone).
     Returns the encoder (in eval mode)."""
     device = next(enc.parameters()).device
     torch.manual_seed(seed)
@@ -667,11 +908,16 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
                                     fused=device.type == "cuda")
         except (TypeError, RuntimeError):  # torch without fused AdamW (for this device or dtype)
             opt = torch.optim.AdamW(groups, lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
-    n = len(Y)
-    order = np.concatenate([rng.permutation(n) for _ in range(max(1, math.ceil(epochs)))])[: max(1, int(epochs * n))]
+    # n-gram bags: documents without any dictionary n-gram have nothing to sample (and zero features), so skip them
+    pool = (np.flatnonzero(np.diff(counts.tocsr().indptr) > 0) if mode == "ngram_bags" else np.arange(len(Y)))
+    if len(pool) == 0:
+        pool = np.arange(len(Y))
+    n = len(pool)
+    perm = lambda: pool[rng.permutation(n)]
+    order = np.concatenate([perm() for _ in range(max(1, math.ceil(epochs)))])[: max(1, int(epochs * n))]
     steps = math.ceil(len(order) / batch_size)
     if steps < min_steps:
-        order = np.concatenate([order] + [rng.permutation(n) for _ in range(math.ceil(min_steps * batch_size / n))])
+        order = np.concatenate([order] + [perm() for _ in range(math.ceil(min_steps * batch_size / n))])
         steps = max(min_steps, 1)
         order = order[: steps * batch_size]
     warm = max(1, int(warmup * steps))
@@ -681,10 +927,13 @@ def finetune_encoder(enc, tok, kind: str, y, texts=None, counts=None, flat=None,
     if attn_implementation == "auto":
         attn_implementation = "eager" if mode == "ngram_bags" else None
     switched = _set_attn(enc, attn_implementation)
-    packing = _packing_mode(enc, tok, device, pooling) if (pack and mode == "ngram_bags") else None
+    if mode == "ngram_bags" and ngram_max_tokens is None:
+        ngram_max_tokens = default_ngram_max_tokens(off, max_length)
+    packing = _packing_mode(enc, tok, device, pooling, ngram_max_tokens) if (pack and mode == "ngram_bags") else None
     if verbose and pack and mode == "ngram_bags":
         print(f"\tpacking n-grams into rows: {packing or 'no (packed embeddings differ for this encoder)'}")
-    bags = (NgramBags(counts, flat, off, bag_size, pad_id, seed=seed, dedup=dedup, pack=packing is not None)
+    bags = (NgramBags(counts, flat, off, bag_size, pad_id, max_tok=ngram_max_tokens, seed=seed, dedup=dedup,
+                      pack=packing is not None)
             if mode == "ngram_bags" else None)
     if mode == "documents" and tok.padding_side == "left":  # _pool assumes right padding
         raise ValueError("set tokenizer.padding_side = 'right'")

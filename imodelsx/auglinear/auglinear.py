@@ -5,6 +5,7 @@ Augmenting Interpretable Models with LLMs during Training
 Chandan Singh, Armin Askari, Rich Caruana, Jianfeng Gao
 https://arxiv.org/abs/2209.11799
 """
+from collections import Counter
 from numpy.typing import ArrayLike
 import numpy as np
 import numpy.linalg
@@ -42,7 +43,7 @@ class AugLinear(BaseEstimator):
         layer: str = "last_hidden_state",
         ngrams: int = 2,
         all_ngrams: bool = False,
-        min_frequency: int = 1,
+        min_frequency: int = 2,
         tokenizer_ngrams=None,
         random_state=None,
         normalize_embs=False,
@@ -76,7 +77,9 @@ class AugLinear(BaseEstimator):
         all_ngrams
             Whether to use all order ngrams <= ngrams argument
         min_frequency
-            minimum frequency of ngrams to be kept in the ngrams list.
+            keep only n-grams that occur in at least this many training documents (default 2). N-grams seen in a
+            single document add little accuracy but make up most of the vocabulary, so this shrinks the n-gram
+            dictionary several-fold and speeds up fitting and inference. Use 1 to keep every n-gram.
         tokenizer_ngrams
             if None, defaults to spacy English tokenizer
         random_state
@@ -392,18 +395,20 @@ class AugLinear(BaseEstimator):
             return _clean_np_array(embs)
 
     def _get_unique_ngrams_list(self, X):
-        all_ngrams = set()
+        df = Counter()  # number of documents each n-gram occurs in (as in fast.count_ngrams)
         for x in X:
-            seqs = imodelsx.util.generate_ngrams_list(
+            df.update(set(imodelsx.util.generate_ngrams_list(
                 x,
                 ngrams=self.ngrams,
                 tokenizer_ngrams=self.tokenizer_ngrams,
                 all_ngrams=self.all_ngrams,
-                min_frequency=self.min_frequency,
                 prune_stopwords=self.prune_stopwords,
-            )
-            all_ngrams |= set(seqs)
-        return sorted(list(all_ngrams))
+            )))
+        keep = [g for g, c in df.items() if c >= self.min_frequency]
+        if not keep and df:
+            warnings.warn(f"no n-gram occurs in {self.min_frequency} or more documents; keeping all n-grams")
+            keep = list(df)
+        return sorted(keep)
 
     def predict(self, X, warn=True):
         """For regression returns continuous output.
@@ -502,7 +507,8 @@ before calling predict."
         devices = self.devices or ([f"cuda:{i}" for i in range(torch.cuda.device_count())] or ["cpu"])
         tok, enc = fast.load_encoder(self.checkpoint, devices[0])
         t0 = time.time()
-        flat, off = fast.tokenize_strings(tok, self.ngrams_list_, self.embedding_prefix, self.embedding_suffix)
+        flat, off, pre = fast.tokenize_strings(tok, self.ngrams_list_, self.embedding_prefix, self.embedding_suffix,
+                                               return_prefix=True)
         timings["tokenize"] = time.time() - t0
         if self.finetune is not None:
             if self.finetune not in ("documents", "ngram_bags"):
@@ -523,7 +529,8 @@ before calling predict."
             print("embedding n-grams...")
         t0 = time.time()
         self.ngram_embs_ = fast.embed_ngrams(enc, flat, off, self.embedding_pooling, self.embedding_dim,
-                                             devices=[torch.device(d) for d in devices], verbose=verbose)
+                                             devices=[torch.device(d) for d in devices], tok=tok, prefix=pre,
+                                             verbose=verbose)
         timings["embed"] = time.time() - t0
         del enc, flat, off
         if torch.cuda.is_available():

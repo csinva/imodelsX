@@ -161,6 +161,32 @@ def test_ngram_bags_dedup_same_samples():
     assert ra == [ru[j] for j in inv.tolist()]
 
 
+def test_ngram_bags_keep_prefixed_ngrams_whole():
+    """With an embedding prefix every n-gram is longer than 16 tokens; the default limit keeps each one whole, so every
+    sampled sequence is a full prefixed n-gram (a fixed 16 left the prefix's first 15 tokens and the end token)."""
+    import scipy.sparse as sp
+
+    from imodelsx.auglinear import fast
+
+    prefix = list(range(100, 120))  # 20 prefix tokens, then 1-3 n-gram tokens and an end token
+    seqs = [prefix + [500 + j] * (1 + j % 3) + [2] for j in range(30)]
+    off = np.concatenate([[0], np.cumsum([len(q) for q in seqs])])
+    flat = np.concatenate(seqs).astype(np.int32)
+    C = sp.csr_matrix(np.ones((4, 30), np.float32))
+    k = fast.default_ngram_max_tokens(off)
+    assert k == max(len(q) for q in seqs)
+    whole = {tuple(q) for q in seqs}
+    got = [tuple(T[r, : L[r]].tolist()) for _, T, _, L in fast.NgramBags(C, flat, off, 8, 0, max_tok=k).batch(np.arange(4))
+           for r in range(len(L))]
+    assert len(got) == 32 and set(got) <= whole
+    pk = fast.NgramBags(C, flat, off, 8, 0, max_tok=k, pack=True).batch(np.arange(4))
+    T, first, L = pk["T"].reshape(-1), pk["first"], pk["L"]
+    assert {tuple(T[a: a + n].tolist()) for a, n in zip(first.tolist(), L.tolist())} <= whole
+    old = [tuple(T[r, : L[r]].tolist()) for _, T, _, L in fast.NgramBags(C, flat, off, 8, 0, max_tok=16).batch(np.arange(4))
+           for r in range(len(L))]
+    assert not set(old) & whole  # the old fixed limit lost the n-gram
+
+
 def test_packed_ngrams_match_one_by_one():
     """pack=True: n-grams packed into rows (block mask, restarting positions) give the same pooled embeddings."""
     import torch
@@ -227,3 +253,47 @@ def test_pool_and_fold_match_numpy():
         assert np.allclose(fast.pool_counts(C, E, block=256, device=dev), ref, atol=1e-4)
         coef, const = fast.fold_blocks(E, mu, sd, W, b, block=256, device=dev)
         assert np.allclose(coef, cref, atol=1e-3) and np.allclose(const, b - (mu / sd) @ W.T, atol=1e-4)
+
+
+@pytest.mark.parametrize("width", [4, 64])  # 4: most n-grams are longer than a row and go one by one
+def test_shared_prefix_embeddings_match_one_by_one(width):
+    """'a', 'a b1', 'a b2' share the tokens of 'a' in one row (causal encoders): same embeddings as one by one; an
+    encoder that attends both ways (BERT) is detected and keeps one-by-one batches."""
+    import transformers
+    from transformers import AutoModel, AutoTokenizer
+
+    from imodelsx.auglinear import fast
+
+    X = ["the quick brown fox jumps over the lazy dog and the cat", "new york city is a big city in new york state",
+         "hello world, hello again and again!"] * 2
+    vocab, _ = fast.count_ngrams(X)
+    for name, pooling, shared in (("gpt2", "last", True), ("gpt2", "mean", True), ("bert-base-uncased", "cls", False)):
+        tok = AutoTokenizer.from_pretrained(name)
+        enc = AutoModel.from_pretrained(name).float().eval()
+        flat, off, pre = fast.tokenize_strings(tok, vocab, check=10, return_prefix=True)
+        if pre is None:  # fewer strings than the composed path needs: compose them directly
+            flat, off = fast._tokenize_composed(tok, vocab, 64)
+            pre = fast._tokenize_composed.last_prefix
+        mode = fast._tree_mode(enc, tok, "cpu", pooling, width)
+        if not shared or int(transformers.__version__.split(".")[0]) >= 5:  # older GPT-2 code rejects 4D masks: falls back
+            assert (mode is not None) == shared
+        a = fast.embed_ngrams(enc, flat, off, pooling, compile=False, verbose=False).astype(np.float32)
+        b = fast.embed_ngrams(enc, flat, off, pooling, compile=False, verbose=False, tok=tok, prefix=pre,
+                              tree_width=width).astype(np.float32)
+        cos = (a * b).sum(1) / np.linalg.norm(a, axis=1) / np.linalg.norm(b, axis=1)
+        assert cos.min() > 0.999, (name, pooling, cos.min())
+
+
+def test_min_frequency_counts_documents(tiny_checkpoint):
+    """min_frequency (default 2) counts documents, the same in the fast and the plain vocabulary builders."""
+    from imodelsx.auglinear import fast
+    X = ["good movie good movie", "good film", "bad movie", "awful film"]
+    grams, C = fast.count_ngrams(X, 2, True, min_frequency=2)
+    assert sorted(grams) == ["film", "good", "movie"]  # "good movie" twice but in one document only
+    assert C.shape == (4, 3)
+    m = AugLinearClassifier(checkpoint=tiny_checkpoint, ngrams=2, all_ngrams=True)
+    assert m.min_frequency == 2
+    assert m._get_unique_ngrams_list(X) == ["film", "good", "movie"]
+    with pytest.warns(UserWarning, match="keeping all n-grams"):  # nothing reaches 2 documents: keep everything
+        grams1, _ = fast.count_ngrams(["a b", "c d"], 2, True, min_frequency=2)
+    assert len(grams1) == 6
