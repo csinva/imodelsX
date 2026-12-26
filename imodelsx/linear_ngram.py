@@ -148,11 +148,11 @@ class LinearNgram(BaseEstimator):
         return self.linear.predict_proba(embs)
 
 
-class LinearNgramRegressor(LinearNgram, RegressorMixin):
+class LinearNgramRegressor(RegressorMixin, LinearNgram):
     ...
 
 
-class LinearNgramClassifier(LinearNgram, ClassifierMixin):
+class LinearNgramClassifier(ClassifierMixin, LinearNgram):
     ...
 
 

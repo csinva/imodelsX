@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 import numpy as np
+from sklearn.base import is_classifier
 
 from imodelsx import TreePromptClassifier
 import imodelsx.llm
@@ -21,6 +22,7 @@ def test_multiclass_predict_uses_fitted_encoding(monkeypatch):
                                  verbalizer={i: str(i) for i in range(4)},
                                  tree_kwargs={'max_leaf_nodes': 4},
                                  cache_prompt_features_dir=None)
+    assert is_classifier(model)
     X = ['0', '1', '2', '3'] * 2
     y = np.array([0, 1, 2, 3] * 2)
     model.fit(X, y)
