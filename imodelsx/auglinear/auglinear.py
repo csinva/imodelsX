@@ -695,9 +695,9 @@ before calling predict."
         return self
 
 
-class AugLinearRegressor(AugLinear, RegressorMixin):
+class AugLinearRegressor(RegressorMixin, AugLinear):
     ...
 
 
-class AugLinearClassifier(AugLinear, ClassifierMixin):
+class AugLinearClassifier(ClassifierMixin, AugLinear):
     ...

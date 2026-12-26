@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from sklearn.base import clone
+from sklearn.base import clone, is_classifier, is_regressor
 from sklearn.model_selection import train_test_split
 
 from imodelsx import KANClassifier, KANRegressor, KANGAMClassifier, KANGAMRegressor
@@ -23,6 +23,8 @@ def test_split_parameters_and_predict(estimator, hidden_layers, monkeypatch):
     rng = np.random.default_rng(0)
     X = rng.uniform(-1, 1, size=(16, 2)).astype(np.float32)
     classifier = estimator in [KANClassifier, KANGAMClassifier]
+    assert is_classifier(model) == classifier
+    assert is_regressor(model) != classifier
     y = np.tile([0, 1], 8) if classifier else X[:, 0]
     # Keep the real optimizer/model path, but bound the CPU fixture to one epoch.
     monkeypatch.setattr(kan_sklearn, "tqdm", lambda epochs: [0])

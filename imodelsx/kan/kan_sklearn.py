@@ -155,7 +155,7 @@ class KAN(BaseEstimator):
             return output.cpu().numpy()
 
 
-class KANClassifier(KAN, ClassifierMixin):
+class KANClassifier(ClassifierMixin, KAN):
     @torch.no_grad()
     def predict_proba(self, X):
         X = torch.tensor(X, dtype=torch.float32).to(self.device)
@@ -163,7 +163,7 @@ class KANClassifier(KAN, ClassifierMixin):
         return torch.nn.functional.softmax(output, dim=1).cpu().numpy()
 
 
-class KANRegressor(KAN, RegressorMixin):
+class KANRegressor(RegressorMixin, KAN):
     pass
 
 

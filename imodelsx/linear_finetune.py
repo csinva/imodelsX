@@ -190,11 +190,11 @@ class LinearFinetune(BaseEstimator):
         return torch_model
 
 
-class LinearFinetuneRegressor(LinearFinetune, RegressorMixin):
+class LinearFinetuneRegressor(RegressorMixin, LinearFinetune):
     ...
 
 
-class LinearFinetuneClassifier(LinearFinetune, ClassifierMixin):
+class LinearFinetuneClassifier(ClassifierMixin, LinearFinetune):
     ...
 
 

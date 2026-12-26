@@ -1,9 +1,14 @@
 import numpy as np
 import pytest
+from sklearn.base import is_classifier, is_regressor
 from sklearn.exceptions import NotFittedError
 from transformers import BertConfig, BertModel, BertTokenizer
 
-from imodelsx import LinearNgramRegressor, LinearFinetuneRegressor, AugLinearRegressor, AugLinearClassifier
+from imodelsx import (
+    AugLinearClassifier, AugLinearRegressor,
+    LinearFinetuneClassifier, LinearFinetuneRegressor,
+    LinearNgramClassifier, LinearNgramRegressor,
+)
 
 
 @pytest.fixture
@@ -16,6 +21,15 @@ def tiny_checkpoint(tmp_path):
                          num_attention_heads=2, intermediate_size=16,
                          max_position_embeddings=32)).save_pretrained(tmp_path)
     return str(tmp_path)
+
+
+def test_linear_estimator_types(tiny_checkpoint):
+    assert is_classifier(LinearNgramClassifier())
+    assert is_regressor(LinearNgramRegressor())
+    assert is_classifier(AugLinearClassifier())
+    assert is_regressor(AugLinearRegressor())
+    assert is_classifier(LinearFinetuneClassifier(checkpoint=tiny_checkpoint, device='cpu'))
+    assert is_regressor(LinearFinetuneRegressor(checkpoint=tiny_checkpoint, device='cpu'))
 
 
 @pytest.mark.parametrize('checkpoint', ['countvectorizer', 'tfidfvectorizer'])

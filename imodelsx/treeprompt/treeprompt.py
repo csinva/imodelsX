@@ -19,7 +19,7 @@ import imodelsx.treeprompt.stump
 import imodelsx.llm
 
 
-class TreePromptClassifier(BaseEstimator, ClassifierMixin):
+class TreePromptClassifier(ClassifierMixin, BaseEstimator):
     def __init__(
         self,
         checkpoint: str,
